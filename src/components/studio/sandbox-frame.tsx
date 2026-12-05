@@ -351,6 +351,10 @@ export default function SandboxTimelineFrame({
               seekNow(queued);
             }
           }
+          // Des paramètres plus récents sont arrivés pendant l'envoi (glisser, curseur) :
+          // on envoie la dernière version, jamais une valeur intermédiaire.
+          const latest = JSON.stringify(paramsRef.current);
+          if (SENT_PARAMS_SIG_BY_SESSION.get(sessionId) !== latest) sendParamsRef.current(paramsRef.current);
           resolve();
         };
       });
@@ -383,8 +387,11 @@ export default function SandboxTimelineFrame({
     sendFontRef.current();
   }, [fontId, sessionId]);
 
-  /* Reconstruction srcdoc (éditeur live : params inline -> settled). */
-  const docKey = keyOf(code ?? `route:${sourceTemplate?.templateId}:${sourceTemplate?.version ?? ""}`, sessionId, JSON.stringify(params));
+  /* Reconstruction srcdoc : seulement quand le CODE change. Les paramètres
+   * (texte, couleurs, placement des parties…) partent par SET_PARAMS vers le
+   * document déjà chargé : pas de rechargement, donc pas d'image vide pendant
+   * qu'on règle un curseur ou qu'on fait glisser un élément. */
+  const docKey = keyOf(code ?? `route:${sourceTemplate?.templateId}:${sourceTemplate?.version ?? ""}`, sessionId);
   const [lastDocKey, setLastDocKey] = useState(docKey);
   if (lastDocKey !== docKey && !isRouteMode) {
     setLastDocKey(docKey);
@@ -665,8 +672,11 @@ export default function SandboxTimelineFrame({
   );
 }
 
-function keyOf(code: string, sessionId: string, paramsSignature: string): string {
-  return `${code.length}:${sessionId}:${paramsSignature}`;
+/** Clé du document : empreinte du code complet (pas seulement sa longueur) + session. */
+function keyOf(code: string, sessionId: string): string {
+  let h = 5381;
+  for (let i = 0; i < code.length; i++) h = ((h << 5) + h + code.charCodeAt(i)) | 0;
+  return `${code.length}:${h >>> 0}:${sessionId}`;
 }
 
 /** Fusion des métriques sandbox -> hôte (module, hors composant). */
