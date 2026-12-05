@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useRef, useState, type DragEvent, type PointerEvent, type WheelEvent } from "react";
 import { AudioLines, Eye, EyeOff, Film, Image as ImageIcon, Magnet, Minus, Plus, Sparkles } from "lucide-react";
 import type { ProjectAudio, StudioElement, StudioProject } from "@/lib/studio/project-model";
-import { audioClipLength, audioWordsOnTimeline, roundToFrame, sceneOffsets } from "@/lib/studio/project-model";
+import { audioClipLength, audioWordsOnTimeline, customLayerFxSource, roundToFrame, sceneOffsets } from "@/lib/studio/project-model";
 import { TEMPLATE_DRAG_TYPE } from "./TemplateLibrary";
 
 const ZOOM_MIN = 24;
@@ -517,7 +517,7 @@ export default function StudioTimeline({
           aria-label="Trim droit — glisser pour changer la durée"
           data-trim="end"
         />
-        {onOpenFx && !isMedia && !element.custom ? (
+        {onOpenFx && !isMedia && (!element.custom || customLayerFxSource(element)) ? (
           <span
             role="button"
             className={`absolute right-4 z-10 inline-flex h-5 cursor-pointer items-center gap-0.5 rounded-md px-1.5 text-[10px] font-bold normal-case tracking-normal transition-opacity ${selected ? "bg-accent/30 text-white opacity-100" : "bg-black/40 text-accent opacity-0 group-hover:opacity-90"} hover:opacity-100`}

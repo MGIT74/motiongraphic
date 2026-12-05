@@ -8,6 +8,7 @@ import { remapCharColors } from "@/lib/animations/char-colors";
 import { BRAND_FONTS } from "@/lib/brand/fonts";
 import { supportsFontSize } from "@/lib/studio/typography";
 import type { ElementTiming, MediaOptions, StudioElement, StudioProject, StudioScene } from "@/lib/studio/project-model";
+import { customLayerFxSource } from "@/lib/studio/project-model";
 import { getStudioTemplate, isNumbersOnly, templatesForKind } from "@/lib/studio/template-registry";
 import LoopingDemoFrame from "@/components/studio/LoopingDemoFrame";
 import type { ComponentKey } from "@/types/animation";
@@ -162,7 +163,7 @@ function ElementProperties({
           <p className="truncate text-sm font-semibold text-ink">{element.label}</p>
           <p className="truncate text-[11px] text-muted">{template ? template.name : element.templateKey} · {scene.name}</p>
         </div>
-        {!isMedia && onToggleFx && !element.custom ? (
+        {!isMedia && onToggleFx && (!element.custom || customLayerFxSource(element)) ? (
           <button
             type="button"
             onClick={onToggleFx}
@@ -816,7 +817,7 @@ function toValidHex(color: string): string {
 /* ------------------------------------------------------------------ */
 
 export function CompatibleStyles({
-  element,
+  element: sourceElement,
   project,
   onChange,
   layout = "list",
@@ -830,6 +831,8 @@ export function CompatibleStyles({
   onClose?: () => void;
 }) {
   const strip = layout === "strip";
+  // Calque dégroupé d'une animation sur mesure : styles du type de sa partie (texte, forme…).
+  const element = customLayerFxSource(sourceElement) ?? sourceElement;
   // Les effets « chiffres uniquement » ne sont proposés que si le texte contient un nombre.
   const withNumber = /\d/.test(element.config.text);
   const compatible = templatesForKind(element.kind).filter(
