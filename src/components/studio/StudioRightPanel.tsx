@@ -659,7 +659,8 @@ function CustomAnimationSettings({
       ) : fields.length > 0 ? (
         <>
           <p className={labelCls + " !mb-0"}>Réglages de l&apos;animation</p>
-          {fields.filter((f) => !f.part).map(fieldInput)}
+          {/* Calque dégroupé : tous ses réglages (ceux de sa partie + généraux), sans titres de partie. */}
+          {grouped ? fields.map(fieldInput) : fields.filter((f) => !f.part).map(fieldInput)}
           {parts.map((p) => {
             const own = fields.filter((f) => f.part === p.key);
             return own.length ? (
