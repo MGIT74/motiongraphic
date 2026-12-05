@@ -28,6 +28,23 @@ import { getFontFaces } from "@/lib/brand/font-faces";
 /** Promesses d'attente des FRAME_READY — consommées par /render (RenderStage). */
 export const pendingCodeWaits = new Set<Promise<void>>();
 
+/* Instant demandé / instant réellement dessiné par chaque cadre du rendu.
+ * Le rendu (aperçu, MP4) ne capture qu'une fois CHAQUE cadre à jour : un calque
+ * qui vient d'apparaître (scène suivante) doit d'abord charger puis dessiner
+ * l'instant exact, pas sa première image. */
+const frameInstants = new Map<string, { want: number; got: number | null }>();
+export function sandboxFramesSettled(): boolean {
+  for (const f of frameInstants.values()) {
+    if (f.got === null || Math.abs(f.got - f.want) > 1e-4) return false;
+  }
+  return true;
+}
+export function unsettledSandboxFrames(): string[] {
+  return Array.from(frameInstants.entries())
+    .filter(([, f]) => f.got === null || Math.abs(f.got - f.want) > 1e-4)
+    .map(([id, f]) => `${id} (demandé ${f.want.toFixed(3)} s, dessiné ${f.got === null ? "rien" : f.got.toFixed(3) + " s"})`);
+}
+
 /** Frames dégradées (timeout / renderAt en échec) : /render/Studio refusent
  * d'encoder du dégradé silencieusement — journalisé + consommé par le moteur. */
 export interface DegradedFrameInfo {
@@ -190,6 +207,25 @@ export default function SandboxTimelineFrame({
   const sendParamsRef = useRef<(params: SandboxParams) => void>(() => {});
   const onSessionRef = useRef(onSession);
   const paramsRef = useRef<SandboxParams>(params);
+  // Suivi de l'instant demandé (rendu uniquement : les vignettes ne comptent pas).
+  useEffect(() => {
+    if (preview) return;
+    // Cadre qui ne dessinera jamais (code invalide, quota, contrat manquant) : non suivi
+    // (ces cas sont déjà signalés et bloquent l'export par ailleurs).
+    if (invalidFrame || quotaReached || runtimeIncompatible) {
+      frameInstants.delete(sessionId);
+      return;
+    }
+    const entry = frameInstants.get(sessionId) ?? { want: time, got: null };
+    entry.want = time;
+    frameInstants.set(sessionId, entry);
+  }, [time, sessionId, preview, invalidFrame, quotaReached, runtimeIncompatible]);
+  useEffect(() => {
+    if (preview) return;
+    return () => {
+      frameInstants.delete(sessionId);
+    };
+  }, [sessionId, preview]);
   useEffect(() => {
     currentTimeRef.current = time;
     paramsRef.current = params;
@@ -227,7 +263,7 @@ export default function SandboxTimelineFrame({
       if (fromIncompatible) return; // jamais de faux ACK
       const seq = seqRef.current + 1;
       seqRef.current = seq;
-      const pending: PendingSeek = { resolve: () => {} };
+      const pending: PendingSeek = { resolve: () => {}, t };
       pendingRef.current.set(seq, pending);
       const wait = new Promise<void>((resolve) => {
         pending.resolve = () => resolve();
@@ -553,6 +589,11 @@ export default function SandboxTimelineFrame({
         }
         const pending = pendingRef.current.get(data.seq);
         if (!pending) return;
+        // Image dessinée pour l'instant envoyé avec ce SEEK (pas pour un SET_PARAMS).
+        if (pending.t !== undefined && !data.degraded) {
+          const entry = frameInstants.get(sessionId);
+          if (entry) entry.got = pending.t;
+        }
         pendingRef.current.delete(data.seq);
         if (pending.timer) clearTimeout(pending.timer);
         pending.resolve();
