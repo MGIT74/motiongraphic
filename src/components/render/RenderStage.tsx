@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import "@/app/studio-fonts.css";
 import StageLayers from "@/components/studio/StageLayers";
 import { MediaRuntimeContext, pendingMediaWaits } from "@/components/studio/MediaLayer";
-import { pendingCodeWaits, drainDegradedFrames } from "@/components/studio/sandbox-frame";
+import { pendingCodeWaits, drainDegradedFrames, sandboxFramesSettled, unsettledSandboxFrames } from "@/components/studio/sandbox-frame";
 import { projectDuration, type StudioProject } from "@/lib/studio/project-model";
 import { registerCustomStudioTemplates } from "@/lib/studio/template-registry";
 import type { StudioCustomTemplateInput } from "@/lib/render/server-projects";
@@ -89,6 +89,16 @@ export default function RenderStage({
           await Promise.all(Array.from(pendingCodeWaits));
           // garde-fou : pas de boucle infinie si un ack rate
           if (pendingCodeWaits.size > 0) await nextFrame();
+        }
+        // Chaque animation en code doit avoir dessiné l'instant exact demandé
+        // (un calque d'une scène plus loin vient d'être monté : chargement + SEEK).
+        const deadline = performance.now() + 8000;
+        while (!sandboxFramesSettled()) {
+          if (performance.now() > deadline) {
+            throw new Error(`FRAME_DÉGRADÉE : animation(s) pas à jour : ${unsettledSandboxFrames().join(", ")}`);
+          }
+          await new Promise((r) => setTimeout(r, 16));
+          while (pendingCodeWaits.size > 0) await Promise.all(Array.from(pendingCodeWaits));
         }
         await nextFrame();
         const degraded = drainDegradedFrames();
