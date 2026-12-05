@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, ExternalLink, Loader2, Pin, PinOff, Trash2, Upload, Undo2, X } from "lucide-react";
+import { Check, ExternalLink, Loader2, Pencil, Pin, PinOff, Trash2, Upload, Undo2, X } from "lucide-react";
 
 interface Item {
   id: string;
@@ -12,6 +12,7 @@ interface Item {
   author_handle: string | null;
   prompt_location: "main" | "comments" | "separate" | null;
   title: string | null;
+  prompt_text?: string | null;
   video_bytes: number | null;
   sort_order: number;
   preview_url: string;
@@ -112,6 +113,7 @@ export default function AdminShowcasePanel() {
                   {it.status === "pending" ? <Btn busy={busy === it.id} onClick={() => act(it.id, "reject")}><X className="h-3.5 w-3.5" /> Refuser</Btn> : null}
                   <Btn busy={busy === it.id} onClick={() => confirm("Supprimer définitivement cette vidéo ?") && act(it.id, "delete")}><Trash2 className="h-3.5 w-3.5" /> Supprimer</Btn>
                 </div>
+                <EditDetails item={it} onSaved={load} onError={setError} />
               </div>
             </article>
           ))}
@@ -129,11 +131,46 @@ function Btn({ children, onClick, busy, primary }: { children: React.ReactNode; 
   );
 }
 
+/** Titre + texte du prompt affichés dans la fenêtre de la vidéo sur le site. */
+function EditDetails({ item, onSaved, onError }: { item: Item; onSaved: () => void; onError: (e: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState(item.title ?? "");
+  const [prompt, setPrompt] = useState(item.prompt_text ?? "");
+  const [saving, setSaving] = useState(false);
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted hover:text-ink">
+        <Pencil className="h-3 w-3" /> {item.prompt_text ? "Modifier le titre / le prompt" : "Ajouter le titre / le prompt"}
+      </button>
+    );
+  }
+  const save = async () => {
+    setSaving(true);
+    const res = await fetch(`/api/admin/showcase/${item.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title, prompt_text: prompt }) });
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    setSaving(false);
+    if (!json.ok) return onError(json.error ?? "Enregistrement impossible (migration 0017 appliquée ?).");
+    setOpen(false);
+    onSaved();
+  };
+  return (
+    <div className="space-y-2 rounded-xl border border-line bg-background p-3">
+      <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} placeholder="Titre (ex. Bouton qui se transforme)" className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-xs" />
+      <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={8000} rows={6} placeholder="Texte du prompt (copié depuis le post X)" className="w-full rounded-lg border border-line bg-surface p-3 font-mono text-[11px] leading-relaxed" />
+      <div className="flex gap-2">
+        <Btn busy={saving} onClick={save} primary><Check className="h-3.5 w-3.5" /> Enregistrer</Btn>
+        <Btn onClick={() => setOpen(false)}>Annuler</Btn>
+      </div>
+    </div>
+  );
+}
+
 /** Ajout direct d'une vidéo MotionGraphic (publiée tout de suite). */
 function AddOwnVideo({ onDone }: { onDone: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
   const [postUrl, setPostUrl] = useState("");
+  const [prompt, setPrompt] = useState("");
   const [progress, setProgress] = useState<number | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -146,7 +183,7 @@ function AddOwnVideo({ onDone }: { onDone: () => void }) {
       const res = await fetch("/api/admin/showcase", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ title, post_url: postUrl || undefined, type: file.type, size: file.size }),
+        body: JSON.stringify({ title, post_url: postUrl || undefined, prompt_text: prompt || undefined, type: file.type, size: file.size }),
       });
       const json = (await res.json()) as { ok?: boolean; id?: string; upload_url?: string; content_type?: string; error?: string };
       if (!json.ok || !json.upload_url || !json.id) throw new Error(json.error ?? "Envoi refusé.");
@@ -157,6 +194,7 @@ function AddOwnVideo({ onDone }: { onDone: () => void }) {
       setFile(null);
       setTitle("");
       setPostUrl("");
+      setPrompt("");
       if (input.current) input.current.value = "";
       setMsg("Vidéo publiée sur le site.");
       onDone();
@@ -176,6 +214,7 @@ function AddOwnVideo({ onDone }: { onDone: () => void }) {
         <input value={postUrl} onChange={(e) => setPostUrl(e.target.value)} placeholder="Lien X (optionnel)" className="h-10 rounded-lg border border-line bg-background px-3 text-sm" />
         <input ref={input} type="file" accept="video/mp4,video/webm" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-xs text-muted file:mr-2 file:h-10 file:cursor-pointer file:rounded-lg file:border-0 file:bg-elevated file:px-3 file:text-ink" />
       </div>
+      <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={8000} rows={3} placeholder="Prompt utilisé (optionnel, affiché sur le site avec un bouton Copier)" className="mt-3 w-full rounded-lg border border-line bg-background p-3 font-mono text-xs" />
       <div className="mt-3 flex items-center gap-3">
         <button type="button" disabled={!file || progress !== null} onClick={send} className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-accent px-4 text-sm font-semibold text-white disabled:opacity-50">
           {progress !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}

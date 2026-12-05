@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAdminPrincipal } from "@/lib/admin/users-store";
 import { copyObject, deleteObject, headObject, r2Config } from "@/lib/showcase/r2";
 import { showcaseDb } from "@/lib/showcase/store";
-import { publishedKey, SHOWCASE_MAX_BYTES } from "@/lib/showcase/model";
+import { cleanPromptText, publishedKey, SHOWCASE_MAX_BYTES } from "@/lib/showcase/model";
 
 export const dynamic = "force-dynamic";
 
@@ -26,10 +26,11 @@ export async function PATCH(req: Request, ctx: Ctx) {
   const l = await load(ctx);
   if ("error" in l) return l.error;
   const { principal, r2, db, row } = l;
-  const b = ((await req.json().catch(() => ({}))) ?? {}) as { action?: string; title?: unknown };
+  const b = ((await req.json().catch(() => ({}))) ?? {}) as { action?: string; title?: unknown; prompt_text?: unknown };
   const now = new Date().toISOString();
   const patch: Record<string, unknown> = {};
   if (typeof b.title === "string") patch.title = b.title.trim().slice(0, 80) || null;
+  if (typeof b.prompt_text === "string") patch.prompt_text = cleanPromptText(b.prompt_text);
 
   if (b.action === "publish") {
     let key: string = row.video_key;
@@ -51,7 +52,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
     Object.assign(patch, { status: "pending" });
   } else if (b.action === "pin" || b.action === "unpin") {
     patch.sort_order = b.action === "pin" ? 1 : 0;
-  } else if (!("title" in patch)) {
+  } else if (!("title" in patch) && !("prompt_text" in patch)) {
     return NextResponse.json({ ok: false, error: "Action inconnue." }, { status: 400 });
   }
   const { error } = await db.from("showcase_items").update(patch).eq("id", row.id);

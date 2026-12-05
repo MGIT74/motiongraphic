@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { requireAdminPrincipal } from "@/lib/admin/users-store";
 import { deleteObject, presignGet, presignPut, publicVideoUrl, r2Config } from "@/lib/showcase/r2";
 import { showcaseDb } from "@/lib/showcase/store";
-import { parsePostUrl, pendingKey, SHOWCASE_MAX_BYTES, SHOWCASE_TYPES, type ShowcaseType } from "@/lib/showcase/model";
+import { cleanPromptText, parsePostUrl, pendingKey, SHOWCASE_MAX_BYTES, SHOWCASE_TYPES, type ShowcaseType } from "@/lib/showcase/model";
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +30,7 @@ export async function GET() {
   }
   const { data, error } = await db
     .from("showcase_items")
-    .select("id, created_at, source, status, post_url, author_handle, prompt_location, title, video_key, video_bytes, published_at, sort_order")
+    .select("*")
     .neq("status", "uploading")
     .order("created_at", { ascending: false })
     .limit(300);
@@ -57,6 +57,7 @@ export async function POST(req: Request) {
   const post = b.post_url ? parsePostUrl(b.post_url) : null;
   if (b.post_url && !post) return NextResponse.json({ ok: false, error: "Lien X invalide." }, { status: 400 });
   const title = typeof b.title === "string" && b.title.trim() ? b.title.trim().slice(0, 80) : null;
+  const promptText = cleanPromptText(b.prompt_text);
   const id = randomUUID();
   const key = pendingKey(id, type);
   const { error } = await db.from("showcase_items").insert({
@@ -69,6 +70,7 @@ export async function POST(req: Request) {
     video_key: key,
     video_bytes: size,
     rights_confirmed: true,
+    ...(promptText ? { prompt_text: promptText } : {}),
   });
   if (error) return NextResponse.json({ ok: false, error: `Supabase : ${error.message}` }, { status: 503 });
   return NextResponse.json({ ok: true, id, upload_url: await presignPut(r2, key, type), content_type: type });

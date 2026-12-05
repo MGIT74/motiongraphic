@@ -15,13 +15,18 @@ export async function GET() {
   const r2 = r2Config();
   const db = await showcaseDb();
   if (!r2 || !db) return NextResponse.json({ ok: true, items: [] }, { headers: HEADERS });
-  const { data, error } = await db
-    .from("showcase_items")
-    .select("id, source, video_key, post_url, author_handle, prompt_location, title")
-    .eq("status", "published")
-    .order("sort_order", { ascending: false })
-    .order("published_at", { ascending: false })
-    .limit(200);
+  const query = (cols: string) =>
+    db
+      .from("showcase_items")
+      .select(cols)
+      .eq("status", "published")
+      .order("sort_order", { ascending: false })
+      .order("published_at", { ascending: false })
+      .limit(200);
+  const base = "id, source, video_key, post_url, author_handle, prompt_location, title, published_at";
+  // prompt_text arrive avec la migration 0017 : sans elle, la liste reste servie.
+  let { data, error } = await query(`${base}, prompt_text`);
+  if (error) ({ data, error } = await query(base));
   if (error) return NextResponse.json({ ok: false, items: [] }, { status: 503, headers: HEADERS });
   const items: ShowcasePublicItem[] = (data ?? []).map((r: Record<string, string | null>) => ({
     id: r.id as string,
@@ -31,6 +36,8 @@ export async function GET() {
     author_handle: r.author_handle,
     prompt_location: (r.prompt_location as ShowcasePublicItem["prompt_location"]) ?? null,
     title: r.title,
+    prompt_text: r.prompt_text ?? null,
+    published_at: r.published_at,
   }));
   return NextResponse.json({ ok: true, items }, { headers: HEADERS });
 }

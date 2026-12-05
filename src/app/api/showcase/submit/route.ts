@@ -43,7 +43,7 @@ export async function POST(req: Request) {
 
   const id = randomUUID();
   const key = pendingKey(id, v.value.type);
-  const { error } = await db.from("showcase_items").insert({
+  const row: Record<string, unknown> = {
     id,
     source: "community",
     status: "uploading",
@@ -54,7 +54,14 @@ export async function POST(req: Request) {
     video_bytes: v.value.size,
     rights_confirmed: true,
     submitter_hash: who,
-  });
+    ...(v.value.prompt_text ? { prompt_text: v.value.prompt_text } : {}),
+  };
+  let { error } = await db.from("showcase_items").insert(row);
+  // Migration 0017 absente : on enregistre sans le texte du prompt.
+  if (error && row.prompt_text && /prompt_text/.test(String(error.message))) {
+    delete row.prompt_text;
+    ({ error } = await db.from("showcase_items").insert(row));
+  }
   if (error) {
     if (String(error.code) === "23505") return fail(409, "Ce post a déjà été soumis.");
     return fail(503, "Enregistrement impossible pour le moment.");
