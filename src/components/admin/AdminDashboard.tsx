@@ -379,6 +379,7 @@ export default function AdminDashboard({ isAdmin }: { isAdmin: boolean }) {
           </button>
           <a href="/studio" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-muted transition-colors hover:bg-elevated hover:text-ink"><Clapperboard className="h-4 w-4" /> Studio</a>
           <a href="/admin/users" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-muted transition-colors hover:bg-elevated hover:text-ink"><Users className="h-4 w-4" /> Gestion des utilisateurs</a>
+          <a href="/admin/galerie" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-muted transition-colors hover:bg-elevated hover:text-ink"><Film className="h-4 w-4" /> Galerie du site</a>
           <a href="/settings/mcp" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-muted transition-colors hover:bg-elevated hover:text-ink"><Plug className="h-4 w-4" /> Connexions MCP</a>
         </aside>
         <div className="min-w-0 space-y-6">
