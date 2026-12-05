@@ -38,6 +38,7 @@ export default function StudioRightPanel({
   onSelectPart,
   onUngroup,
   onRegroup,
+  onLinkGroup,
   variant = "sidebar",
 }: {
   project: StudioProject;
@@ -57,6 +58,7 @@ export default function StudioRightPanel({
   /** Animation sur mesure : un calque par élément / réunir les calques du groupe. */
   onUngroup?: (elementId: string) => void;
   onRegroup?: (elementId: string) => void;
+  onLinkGroup?: (elementId: string, linked: boolean) => void;
   onChangeTemplate: (elementId: string, newTemplateKey: string) => void;
   onPatchElement: (elementId: string, patch: Partial<StudioElement>) => void;
   onDeleteElement: (elementId: string) => void;
@@ -82,7 +84,7 @@ export default function StudioRightPanel({
         </div>
       ) : (
         <>
-          <ElementProperties selection={selection} onPatchElement={onPatchElement} onDeleteElement={onDeleteElement} onMoveLayer={onMoveLayer} fxOpen={fxOpen} onToggleFx={onToggleFx} onSelectElement={onSelectElement} letterRange={letterRange} selectedPart={selectedPart} onSelectPart={onSelectPart} onUngroup={onUngroup} onRegroup={onRegroup} />
+          <ElementProperties selection={selection} onPatchElement={onPatchElement} onDeleteElement={onDeleteElement} onMoveLayer={onMoveLayer} fxOpen={fxOpen} onToggleFx={onToggleFx} onSelectElement={onSelectElement} letterRange={letterRange} selectedPart={selectedPart} onSelectPart={onSelectPart} onUngroup={onUngroup} onRegroup={onRegroup} onLinkGroup={onLinkGroup} />
           {variant === "sheet" && fxOpen && selection.element.kind !== "media" ? (
             <CompatibleStyles
               element={selection.element}
@@ -115,12 +117,14 @@ function ElementProperties({
   onSelectPart,
   onUngroup,
   onRegroup,
+  onLinkGroup,
 }: {
   letterRange: [number, number] | null;
   selectedPart?: string | null;
   onSelectPart?: (part: string | null) => void;
   onUngroup?: (elementId: string) => void;
   onRegroup?: (elementId: string) => void;
+  onLinkGroup?: (elementId: string, linked: boolean) => void;
   onSelectElement?: (elementId: string) => void;
   fxOpen: boolean;
   onToggleFx?: () => void;
@@ -213,6 +217,7 @@ function ElementProperties({
                 onSelectPart={onSelectPart}
                 onUngroup={onUngroup}
                 onRegroup={onRegroup}
+                onLinkGroup={onLinkGroup}
                 patchConfig={patchConfig}
                 labelCls={labelCls}
                 inputCls={inputCls}
@@ -520,6 +525,7 @@ function CustomAnimationSettings({
   onSelectPart,
   onUngroup,
   onRegroup,
+  onLinkGroup,
   patchConfig,
   labelCls,
   inputCls,
@@ -529,6 +535,7 @@ function CustomAnimationSettings({
   onSelectPart?: (part: string | null) => void;
   onUngroup?: (elementId: string) => void;
   onRegroup?: (elementId: string) => void;
+  onLinkGroup?: (elementId: string, linked: boolean) => void;
   patchConfig: (p: Partial<StudioElement["config"]>) => void;
   labelCls: string;
   inputCls: string;
@@ -587,16 +594,32 @@ function CustomAnimationSettings({
     );
   };
 
+  const linked = !!custom.group?.linked;
   const groupButton =
-    grouped && onRegroup ? (
-      <button
-        type="button"
-        onClick={() => onRegroup(element.id)}
-        className="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-accent/50 bg-accent/10 text-[11px] font-semibold text-ink hover:bg-accent/20"
-        title="Réunir tous les calques de ce groupe en une seule animation"
-      >
-        <Group className="h-3.5 w-3.5" aria-hidden="true" /> Grouper
-      </button>
+    grouped && (onRegroup || onLinkGroup) ? (
+      <div className="flex gap-1.5">
+        {onLinkGroup ? (
+          <button
+            type="button"
+            onClick={() => onLinkGroup(element.id, !linked)}
+            className={`inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border text-[11px] font-semibold text-ink ${linked ? "border-line hover:border-accent/50" : "border-accent/50 bg-accent/10 hover:bg-accent/20"}`}
+            title={linked ? "Délier : chaque calque se déplace de nouveau seul" : "Lier les calques : ils se déplacent ensemble, chacun garde son minutage"}
+          >
+            {linked ? <Ungroup className="h-3.5 w-3.5" aria-hidden="true" /> : <Group className="h-3.5 w-3.5" aria-hidden="true" />}
+            {linked ? "Dégrouper" : "Grouper"}
+          </button>
+        ) : null}
+        {onRegroup ? (
+          <button
+            type="button"
+            onClick={() => onRegroup(element.id)}
+            className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-line text-[11px] font-semibold text-ink hover:border-accent/50"
+            title="Fusionner tous les calques de ce groupe en une seule animation (positions conservées)"
+          >
+            Fusionner
+          </button>
+        ) : null}
+      </div>
     ) : !grouped && (custom.parts?.length ?? 0) >= 2 && onUngroup ? (
       <button
         type="button"

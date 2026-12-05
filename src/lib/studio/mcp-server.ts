@@ -623,6 +623,7 @@ export const MCP_PROJECT_TOOLS = [
       "`fields` déclare les réglages éditables (text / color / number) avec leur valeur ; ils arrivent dans `params.fields.<key>` à chaque image. Déclarez en réglage tout texte, couleur ou chiffre que le client voudra changer. " +
       "Aussi disponibles dans params : primaryColor, accentColor, fontCss (police choisie), fontSize, lineHeight, letterSpacing, wordSpacing, align. " +
       "PARTIES ÉDITABLES : marquez chaque élément visible (logo, titre, sous-titre, bouton, forme…) avec l'attribut data-part=\"<clé>\" sur un élément en display:block / inline-block / flex (pas un span inline), et déclarez-le dans `parts` ([{ key, label }]). Le client le sélectionne sur la scène et le déplace, redimensionne, tourne ou masque : le Studio applique ces réglages après chaque renderAt via les propriétés CSS translate / scale / rotate et visibility — ne les utilisez donc pas vous-même sur ces éléments (utilisez transform). Rattachez chaque réglage à sa partie avec `part`. " +
+      "REPÈRES : donnez à chaque partie son instant d'entrée et de sortie (secondes du contrat) — `in` / `out` — dans `parts` ET dans le contrat lui-même (`window.__MGS_TIMELINE__ = { duration, outAt, parts: [{ key: \"title\", label: \"Titre\", in: 0.9, out: 3.4 }], renderAt… }`). Le Studio les affiche comme repères sur la timeline et, au dégroupage, fait commencer chaque calque à l'entrée de sa partie. " +
       "Vérifiez le résultat avec preview_frame.",
     inputSchema: {
       type: "object",
@@ -634,8 +635,8 @@ export const MCP_PROJECT_TOOLS = [
         code: { type: "string", description: "JavaScript du contrat __MGS_TIMELINE__ (60 000 caractères max)." },
         parts: {
           type: "array",
-          description: "Parties éditables sur la scène : [{ key, label }] — une par élément marqué data-part.",
-          items: { type: "object", required: ["key", "label"], properties: { key: { type: "string" }, label: { type: "string" } } },
+          description: "Parties éditables sur la scène : [{ key, label, in?, out? }] — une par élément marqué data-part ; in/out = repères d'entrée/sortie (s).",
+          items: { type: "object", required: ["key", "label"], properties: { key: { type: "string" }, label: { type: "string" }, in: { type: "number" }, out: { type: "number" } } },
         },
         fields: {
           type: "array",
