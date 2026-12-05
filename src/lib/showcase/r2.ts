@@ -63,4 +63,14 @@ export async function deleteObject(c: R2Config, key: string): Promise<void> {
   await c.client.fetch(objectUrl(c, key), { method: "DELETE" }).catch(() => undefined);
 }
 
+export async function getText(c: R2Config, key: string): Promise<string | null> {
+  const res = await c.client.fetch(objectUrl(c, key), { method: "GET" });
+  return res.ok ? res.text() : null;
+}
+
+export async function putText(c: R2Config, key: string, body: string, type = "application/json"): Promise<boolean> {
+  const res = await c.client.fetch(objectUrl(c, key), { method: "PUT", headers: { "content-type": type }, body });
+  return res.ok;
+}
+
 export const publicVideoUrl = (c: R2Config, key: string) => `${c.publicUrl}/${key}`;
