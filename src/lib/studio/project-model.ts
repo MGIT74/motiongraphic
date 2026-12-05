@@ -790,6 +790,64 @@ export function setGroupLinked(project: StudioProject, elementId: string, linked
   };
 }
 
+/**
+ * fx d'un calque dégroupé (non lié) : le calque se comporte comme un élément de
+ * template du type de sa partie — texte s'il a un texte, forme sinon.
+ */
+export function customLayerFxSource(element: StudioElement): StudioElement | null {
+  const c = element.custom;
+  const g = c?.group;
+  if (!c || !g || g.linked) return null;
+  const own = c.fields.filter((f) => f.part === g.part);
+  const textField = own.find((f) => f.type === "text");
+  const colorField = own.find((f) => f.type === "color");
+  const numberField = own.find((f) => f.type === "number");
+  const v = (key?: string) => (key ? element.config.fields?.[key] : undefined);
+  let text = textField ? String(v(textField.key) ?? "") : "";
+  if (numberField) text = `${v(numberField.key) ?? ""}${String(v(own.find((f) => f.key === "unit")?.key) ?? "")}`;
+  const color = colorField ? String(v(colorField.key) ?? "") : "";
+  const kind: ElementKind = text.trim() ? "text" : /logo|brand|mark/i.test(g.part) ? "logo" : "shape";
+  const { fields: _f, parts: _p, ...config } = element.config;
+  void _f;
+  void _p;
+  return {
+    ...element,
+    kind,
+    custom: undefined,
+    config: {
+      ...config,
+      text: text.trim() || (kind === "logo" ? element.label.split(" · ")[0] : element.label.split(" · ").pop()) || element.label,
+      ...(/^#[0-9a-fA-F]{3,8}$/.test(color) ? { primaryColor: color } : {}),
+    },
+  };
+}
+
+/**
+ * Applique un fx à un calque dégroupé : il devient un élément de template, posé
+ * au centre mesuré de sa partie (`partCenter`, fraction du cadre du calque).
+ */
+export function customLayerToTemplate(
+  project: StudioProject,
+  sceneId: string,
+  elementId: string,
+  templateKey: string,
+  partCenter?: { x: number; y: number }
+): StudioProject | null {
+  if (!(isComponentKey(templateKey) || isStudioTemplateKey(templateKey))) return null;
+  const found = findElement(project, elementId);
+  if (!found || found.sceneId !== sceneId) return null;
+  const source = customLayerFxSource(found.element);
+  if (!source || getStudioTemplate(templateKey)?.elementKind !== source.kind) return null;
+  const c = partCenter ?? { x: 0.5, y: 0.5 };
+  return updateElement(project, sceneId, elementId, () => ({
+    ...source,
+    templateKey,
+    label: source.label.split(" · ").pop() || source.label,
+    x: Math.max(0, Math.min(100, source.x + (c.x - 0.5) * source.scale * 100)),
+    y: Math.max(0, Math.min(100, source.y + (c.y - 0.5) * source.scale * 100)),
+  }));
+}
+
 /** Les autres calques liés au même groupe que `elementId` (même scène). */
 export function linkedSiblings(project: StudioProject, elementId: string): StudioElement[] {
   const found = findElement(project, elementId);

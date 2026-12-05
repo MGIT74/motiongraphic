@@ -27,6 +27,8 @@ import {
   regroupCustomElements,
   ungroupCustomElement,
   setGroupLinked,
+  customLayerToTemplate,
+  customLayerFxSource,
   linkedSiblings,
   replaceElementTemplate,
   roundToFrame,
@@ -449,6 +451,16 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
   const changeElementTemplate = (elementId: string, newTemplateKey: string) => {
     const located = selection;
     if (!located || located.element.id !== elementId) return;
+    if (located.element.custom) {
+      // Calque dégroupé : devient un élément de template, posé là où était sa partie.
+      const part = located.element.custom.group?.part;
+      const attr = document.querySelector(`[data-element-layer="${elementId}"] iframe[data-parts]`)?.getAttribute("data-parts") ?? "";
+      const row = attr.split(";").map((r) => r.split(",")).find((c) => c[0] === part);
+      const center = row && row.length === 5 ? { x: (Number(row[1]) + Number(row[3])) / 2, y: (Number(row[2]) + Number(row[4])) / 2 } : undefined;
+      const converted = customLayerToTemplate(project, located.scene.id, elementId, newTemplateKey, center);
+      if (converted) commit(converted, "replace-template", `replace:${elementId}:${newTemplateKey}`);
+      return;
+    }
     const next = replaceElementTemplate(project, located.scene.id, elementId, newTemplateKey);
     if (next) commit(next, "replace-template", `replace:${elementId}:${newTemplateKey}`);
   };
@@ -687,9 +699,11 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
     />
   );
 
+  // fx : éléments de template, et calques dégroupés non liés (pas une animation sur mesure entière ni un groupe lié).
+  const fxAllowed = !!selection && selection.element.kind !== "media" && (!selection.element.custom || !!customLayerFxSource(selection.element));
   const stylesStrip = (
-    <FxDrawer open={fxOpen && !!selection && selection.element.kind !== "media"}>
-      {selection && selection.element.kind !== "media" ? (
+    <FxDrawer open={fxOpen && fxAllowed}>
+      {selection && fxAllowed ? (
         <CompatibleStyles
           element={selection.element}
           project={project}
