@@ -120,6 +120,49 @@ const PRELUDE_V2_SOURCE = `
       return { l: Math.max(0, l / W), t: Math.max(0, t / H), r: Math.min(1, r / W), b: Math.min(1, b / H) };
     } catch (e) { return null; }
   }
+  // Parties éditables (data-part="<clé>") : placement réglé dans le Studio, appliqué
+  // après chaque renderAt via les propriétés CSS translate / scale / rotate, qui se
+  // cumulent au transform posé par l'animation elle-même.
+  function applyParts() {
+    try {
+      var cfg = (window.MGSI_CONFIG && window.MGSI_CONFIG.parts) || {};
+      var W = window.innerWidth, H = window.innerHeight;
+      var els = document.querySelectorAll("[data-part]");
+      for (var i = 0; i < els.length && i < 300; i++) {
+        var el = els[i];
+        var o = cfg[el.getAttribute("data-part")] || {};
+        var dx = Number(o.dx) || 0, dy = Number(o.dy) || 0, sc = Number(o.s) || 1, rot = Number(o.r) || 0;
+        el.style.translate = dx || dy ? dx * W + "px " + dy * H + "px" : "";
+        el.style.scale = sc !== 1 ? String(sc) : "";
+        el.style.rotate = rot ? rot + "deg" : "";
+        if (o.hidden) { el.style.visibility = "hidden"; el.setAttribute("data-mgsi-hidden", "1"); }
+        else if (el.getAttribute("data-mgsi-hidden")) { el.style.visibility = ""; el.removeAttribute("data-mgsi-hidden"); }
+      }
+    } catch (e) {}
+  }
+  // Boîte de chaque partie (fractions du cadre), pour la sélection sur le canvas.
+  function measureParts() {
+    try {
+      var W = window.innerWidth, H = window.innerHeight;
+      if (!W || !H) return null;
+      var boxes = {}, order = [];
+      var els = document.querySelectorAll("[data-part]");
+      for (var i = 0; i < els.length && i < 300; i++) {
+        var k = els[i].getAttribute("data-part");
+        var rc = els[i].getBoundingClientRect();
+        if (!k || rc.width < 1 || rc.height < 1) continue;
+        var b = boxes[k];
+        if (!b) { b = boxes[k] = { k: k, l: rc.left, t: rc.top, r: rc.right, b: rc.bottom }; order.push(k); }
+        else { b.l = Math.min(b.l, rc.left); b.t = Math.min(b.t, rc.top); b.r = Math.max(b.r, rc.right); b.b = Math.max(b.b, rc.bottom); }
+      }
+      var out = [];
+      for (var j = 0; j < order.length && j < 40; j++) {
+        var x = boxes[order[j]];
+        out.push({ k: x.k, l: x.l / W, t: x.t / H, r: x.r / W, b: x.b / H });
+      }
+      return out;
+    } catch (e) { return null; }
+  }
   function nextTick(cb) {
     // Le rendu d'un calque doit suivre renderAt SANS dépendre de rAF (les
     // iframes opaques peuvent être étranglées par le compositing Chromium) :
@@ -157,7 +200,7 @@ const PRELUDE_V2_SOURCE = `
     Promise.resolve()
       .then(function () { return contract.renderAt(t, window.MGSI_CONFIG || {}); })
       .then(function () {
-        nextTick(function () { post({ type: "mgsi:frame", seq: data.id, t: t, metrics: metrics, bbox: measureBox() }); });
+        nextTick(function () { post({ type: "mgsi:frame", seq: data.id, t: t, metrics: metrics, bbox: (applyParts(), measureBox()), parts: measureParts() }); });
       }, function (err) {
         metrics.errors++;
         post({ type: "mgsi:error", seq: data.id, message: String(err && err.message || err) });
@@ -208,14 +251,14 @@ const PRELUDE_V2_SOURCE = `
         Promise.resolve()
           .then(function () { return contract.renderAt(tNow, window.MGSI_CONFIG || {}); })
           .then(function () {
-            nextTick(function () { post({ type: "mgsi:frame", seq: data.id, t: tNow, metrics: metrics, bbox: measureBox() }); });
+            nextTick(function () { post({ type: "mgsi:frame", seq: data.id, t: tNow, metrics: metrics, bbox: (applyParts(), measureBox()), parts: measureParts() }); });
           }, function (err) {
             metrics.errors++;
             post({ type: "mgsi:error", seq: data.id, message: String(err && err.message || err) });
             nextTick(function () { post({ type: "mgsi:frame", seq: data.id, t: tNow, degraded: true, metrics: metrics }); });
           });
       } else {
-        nextTick(function () { post({ type: "mgsi:frame", seq: data.id, t: tNow, metrics: metrics, bbox: measureBox() }); });
+        nextTick(function () { post({ type: "mgsi:frame", seq: data.id, t: tNow, metrics: metrics, bbox: (applyParts(), measureBox()), parts: measureParts() }); });
       }
     } else {
       metrics.ignored++;

@@ -34,6 +34,8 @@ export default function StudioRightPanel({
   onToggleFx,
   onSelectElement,
   letterRange = null,
+  selectedPart = null,
+  onSelectPart,
   variant = "sidebar",
 }: {
   project: StudioProject;
@@ -47,6 +49,9 @@ export default function StudioRightPanel({
   onSelectElement?: (elementId: string) => void;
   /** Lettres sélectionnées sur la scène [début, fin[ (édition sur place). */
   letterRange?: [number, number] | null;
+  /** Partie sélectionnée d'une animation sur mesure. */
+  selectedPart?: string | null;
+  onSelectPart?: (part: string | null) => void;
   onChangeTemplate: (elementId: string, newTemplateKey: string) => void;
   onPatchElement: (elementId: string, patch: Partial<StudioElement>) => void;
   onDeleteElement: (elementId: string) => void;
@@ -72,7 +77,7 @@ export default function StudioRightPanel({
         </div>
       ) : (
         <>
-          <ElementProperties selection={selection} onPatchElement={onPatchElement} onDeleteElement={onDeleteElement} onMoveLayer={onMoveLayer} fxOpen={fxOpen} onToggleFx={onToggleFx} onSelectElement={onSelectElement} letterRange={letterRange} />
+          <ElementProperties selection={selection} onPatchElement={onPatchElement} onDeleteElement={onDeleteElement} onMoveLayer={onMoveLayer} fxOpen={fxOpen} onToggleFx={onToggleFx} onSelectElement={onSelectElement} letterRange={letterRange} selectedPart={selectedPart} onSelectPart={onSelectPart} />
           {variant === "sheet" && fxOpen && selection.element.kind !== "media" ? (
             <CompatibleStyles
               element={selection.element}
@@ -101,8 +106,12 @@ function ElementProperties({
   onToggleFx,
   onSelectElement,
   letterRange,
+  selectedPart,
+  onSelectPart,
 }: {
   letterRange: [number, number] | null;
+  selectedPart?: string | null;
+  onSelectPart?: (part: string | null) => void;
   onSelectElement?: (elementId: string) => void;
   fxOpen: boolean;
   onToggleFx?: () => void;
@@ -188,37 +197,15 @@ function ElementProperties({
       <div className="flex flex-col gap-3">
         {activeTab === "style" && !isMedia ? (
           <>
-            {element.custom && element.custom.fields.length > 0 ? (
-              <div className="flex flex-col gap-2.5 rounded-xl border border-accent/30 bg-accent/5 p-2.5">
-                <p className={labelCls + " !mb-0"}>Réglages de l&apos;animation</p>
-                {element.custom.fields.map((f) => {
-                  const value = config.fields?.[f.key];
-                  const set = (v: string | number) => patchConfig({ fields: { ...(config.fields ?? {}), [f.key]: v } });
-                  if (f.type === "color") {
-                    return (
-                      <label key={f.key} className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-ink">{f.label}</span>
-                        <span className="relative h-7 w-16 overflow-hidden rounded-md border border-line">
-                          <input type="color" value={toValidHex(String(value ?? "#FFFFFF"))} onChange={(e) => set(e.target.value)} className="absolute inset-0 h-full w-full cursor-pointer" aria-label={f.label} />
-                        </span>
-                      </label>
-                    );
-                  }
-                  if (f.type === "number") {
-                    const min = f.min ?? 0;
-                    const max = f.max ?? Math.max(100, Number(value ?? 0) * 2);
-                    return (
-                      <SliderField key={f.key} id={`cf-${f.key}`} label={f.label} unit="" min={min} max={max} step={f.step ?? (max - min > 20 ? 1 : 0.1)} reset={Number(value ?? min)} value={Number(value ?? min)} onChange={(v) => set(Math.round(v * 100) / 100)} />
-                    );
-                  }
-                  return (
-                    <label key={f.key} className="flex flex-col gap-1">
-                      <span className="text-[10px] font-medium uppercase tracking-wider text-muted">{f.label}</span>
-                      <input value={String(value ?? "")} onChange={(e) => set(e.target.value.slice(0, 300))} className={inputCls} aria-label={f.label} />
-                    </label>
-                  );
-                })}
-              </div>
+            {element.custom ? (
+              <CustomAnimationSettings
+                element={element}
+                selectedPart={selectedPart ?? null}
+                onSelectPart={onSelectPart}
+                patchConfig={patchConfig}
+                labelCls={labelCls}
+                inputCls={inputCls}
+              />
             ) : null}
             <div>
               <label htmlFor="pr-font" className={labelCls}>Police</label>
@@ -511,6 +498,136 @@ function LayersList({ elements, selectedId, onSelect, onMove, onToggleHidden, la
           );
         })}
       </ul>
+    </div>
+  );
+}
+
+/** Réglages d'une animation sur mesure : liste des parties, puis réglages de la partie choisie (ou généraux). */
+function CustomAnimationSettings({
+  element,
+  selectedPart,
+  onSelectPart,
+  patchConfig,
+  labelCls,
+  inputCls,
+}: {
+  element: StudioElement;
+  selectedPart: string | null;
+  onSelectPart?: (part: string | null) => void;
+  patchConfig: (p: Partial<StudioElement["config"]>) => void;
+  labelCls: string;
+  inputCls: string;
+}) {
+  const custom = element.custom;
+  const config = element.config;
+  if (!custom) return null;
+  const parts = custom.parts ?? [];
+  const part = parts.find((p) => p.key === selectedPart) ?? null;
+  // Partie choisie : ses réglages ; sinon les réglages généraux (sans partie) puis ceux de chaque partie.
+  const fields = part ? custom.fields.filter((f) => f.part === part.key) : custom.fields;
+  const o = part ? (config.parts?.[part.key] ?? {}) : {};
+  const setPart = (next: Record<string, unknown>) => {
+    if (!part) return;
+    const merged = { ...o, ...next };
+    patchConfig({ parts: { ...(config.parts ?? {}), [part.key]: merged } });
+  };
+  const resetPart = () => {
+    if (!part) return;
+    const rest = { ...(config.parts ?? {}) };
+    delete rest[part.key];
+    patchConfig({ parts: rest });
+  };
+
+  const fieldInput = (f: (typeof custom.fields)[number]) => {
+    const value = config.fields?.[f.key];
+    const set = (v: string | number) => patchConfig({ fields: { ...(config.fields ?? {}), [f.key]: v } });
+    if (f.type === "color") {
+      return (
+        <label key={f.key} className="flex items-center justify-between gap-2">
+          <span className="text-[11px] text-ink">{f.label}</span>
+          <span className="relative h-7 w-16 overflow-hidden rounded-md border border-line">
+            <input type="color" value={toValidHex(String(value ?? "#FFFFFF"))} onChange={(e) => set(e.target.value)} className="absolute inset-0 h-full w-full cursor-pointer" aria-label={f.label} />
+          </span>
+        </label>
+      );
+    }
+    if (f.type === "number") {
+      const min = f.min ?? 0;
+      const max = f.max ?? Math.max(100, Number(value ?? 0) * 2);
+      return (
+        <SliderField key={f.key} id={`cf-${f.key}`} label={f.label} unit="" min={min} max={max} step={f.step ?? (max - min > 20 ? 1 : 0.1)} reset={Number(value ?? min)} value={Number(value ?? min)} onChange={(v) => set(Math.round(v * 100) / 100)} />
+      );
+    }
+    return (
+      <label key={f.key} className="flex flex-col gap-1">
+        <span className="text-[10px] font-medium uppercase tracking-wider text-muted">{f.label}</span>
+        <input value={String(value ?? "")} onChange={(e) => set(e.target.value.slice(0, 300))} className={inputCls} aria-label={f.label} />
+      </label>
+    );
+  };
+
+  return (
+    <div className="flex flex-col gap-2.5 rounded-xl border border-accent/30 bg-accent/5 p-2.5">
+      {parts.length > 0 ? (
+        <div>
+          <p className={labelCls}>Éléments · cliquez sur la scène ou ici</p>
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              onClick={() => onSelectPart?.(null)}
+              className={`cursor-pointer rounded-md border px-2 py-1 text-[11px] ${!part ? "border-accent bg-accent/20 text-ink" : "border-line text-muted hover:text-ink"}`}
+            >
+              Tout
+            </button>
+            {parts.map((p) => {
+              const hidden = config.parts?.[p.key]?.hidden;
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={() => onSelectPart?.(p.key)}
+                  className={`cursor-pointer rounded-md border px-2 py-1 text-[11px] ${part?.key === p.key ? "border-accent bg-accent/20 text-ink" : "border-line text-muted hover:text-ink"} ${hidden ? "line-through opacity-60" : ""}`}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {part ? (
+        <>
+          <p className={labelCls + " !mb-0"}>{part.label}</p>
+          {fields.map(fieldInput)}
+          <SliderField id={`pp-x-${part.key}`} label="Position X" unit="%" min={-100} max={100} step={0.5} reset={0} value={Math.round((o.dx ?? 0) * 1000) / 10} onChange={(v) => setPart({ dx: v / 100 })} />
+          <SliderField id={`pp-y-${part.key}`} label="Position Y" unit="%" min={-100} max={100} step={0.5} reset={0} value={Math.round((o.dy ?? 0) * 1000) / 10} onChange={(v) => setPart({ dy: v / 100 })} />
+          <SliderField id={`pp-s-${part.key}`} label="Taille" unit="×" min={0.2} max={4} step={0.05} reset={1} value={o.s ?? 1} onChange={(v) => setPart({ s: Math.round(v * 100) / 100 })} />
+          <SliderField id={`pp-r-${part.key}`} label="Rotation" unit="°" min={-180} max={180} step={1} reset={0} value={o.r ?? 0} onChange={(v) => setPart({ r: Math.round(v) })} />
+          <div className="flex gap-1.5">
+            <button type="button" onClick={() => setPart({ hidden: !o.hidden })} className="flex-1 cursor-pointer rounded-lg border border-line px-2 py-1.5 text-[11px] text-ink hover:border-accent/50">
+              {o.hidden ? "Afficher" : "Masquer"}
+            </button>
+            <button type="button" onClick={resetPart} className="flex-1 cursor-pointer rounded-lg border border-line px-2 py-1.5 text-[11px] text-muted hover:text-ink">
+              Réinitialiser
+            </button>
+          </div>
+        </>
+      ) : fields.length > 0 ? (
+        <>
+          <p className={labelCls + " !mb-0"}>Réglages de l&apos;animation</p>
+          {fields.filter((f) => !f.part).map(fieldInput)}
+          {parts.map((p) => {
+            const own = fields.filter((f) => f.part === p.key);
+            return own.length ? (
+              <div key={p.key} className="flex flex-col gap-2 border-t border-line/60 pt-2">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">{p.label}</p>
+                {own.map(fieldInput)}
+              </div>
+            ) : null;
+          })}
+        </>
+      ) : null}
     </div>
   );
 }

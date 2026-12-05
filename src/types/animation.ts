@@ -41,6 +41,8 @@ export interface AnimationConfig {
   charColors?: Record<string, string>;
   /** Animation sur mesure : valeurs de ses réglages déclarés (clé → texte, couleur ou nombre). */
   fields?: Record<string, string | number>;
+  /** Animation sur mesure : placement de chaque partie (déplacement, taille, rotation, masquage). */
+  parts?: Record<string, { dx?: number; dy?: number; s?: number; r?: number; hidden?: boolean }>;
 }
 
 export interface AnimationComponentProps {

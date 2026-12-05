@@ -3,7 +3,7 @@ import { getStudioTemplate, isStudioTemplateKey, underlyingComponentKeyOf } from
 import { isSafeColor, isSafeLogoUrl, sanitizeConfig } from "@/lib/animations/config";
 import { isBrandFont } from "@/lib/brand/fonts";
 import type { AnimationConfig } from "@/types/animation";
-import { CUSTOM_CODE_KEY, sanitizeCustomAnimation, sanitizeFieldValues, type CustomAnimation } from "@/lib/studio/custom-animation";
+import { CUSTOM_CODE_KEY, sanitizeCustomAnimation, sanitizeFieldValues, sanitizePartOverrides, type CustomAnimation } from "@/lib/studio/custom-animation";
 
 /* ------------------------------------------------------------------ */
 
@@ -405,7 +405,11 @@ export function validateProject(input: unknown): StudioProject | null {
           start: roundToFrame(clampNumber(Number(e.start), 0, 600)),
           duration: roundToFrame(clampNumber(Number(e.duration), 1, 120)),
           config: custom
-            ? { ...sanitizeConfig(e.config, makeDefaultConfig()), fields: sanitizeFieldValues((e.config as { fields?: unknown } | undefined)?.fields, custom.fields) }
+            ? {
+                ...sanitizeConfig(e.config, makeDefaultConfig()),
+                fields: sanitizeFieldValues((e.config as { fields?: unknown } | undefined)?.fields, custom.fields),
+                ...(custom.parts?.length ? { parts: sanitizePartOverrides((e.config as { parts?: unknown } | undefined)?.parts, custom.parts) } : {}),
+              }
             : sanitizeConfig(e.config, makeDefaultConfig()),
           x: clampNumber(Number(e.x), 0, 100),
           y: clampNumber(Number(e.y), 0, 100),

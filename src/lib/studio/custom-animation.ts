@@ -19,9 +19,32 @@ export interface CustomField {
   key: string;
   label: string;
   type: CustomFieldType;
+  /** Partie à laquelle appartient le réglage (affiché quand la partie est sélectionnée). */
+  part?: string;
   min?: number;
   max?: number;
   step?: number;
+}
+
+/**
+ * Partie de l'animation (texte, logo, forme…) : élément marqué `data-part="<key>"`
+ * dans le dessin. Le client la sélectionne sur la scène, la déplace, la redimensionne,
+ * la tourne ou la masque ; le bac à sable applique ces réglages à chaque image.
+ */
+export interface CustomPart {
+  key: string;
+  label: string;
+}
+
+/** Réglage de placement d'une partie (relatif au cadre du calque). */
+export interface PartOverride {
+  /** Décalage en fraction de la largeur / hauteur du calque. */
+  dx?: number;
+  dy?: number;
+  /** Taille (multiplicateur) et rotation (degrés). */
+  s?: number;
+  r?: number;
+  hidden?: boolean;
 }
 
 export interface CustomAnimation {
@@ -30,6 +53,7 @@ export interface CustomAnimation {
   duration: number;
   outAt?: number;
   fields: CustomField[];
+  parts?: CustomPart[];
 }
 
 const KEY_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/;
@@ -49,10 +73,46 @@ export function sanitizeFields(input: unknown): CustomField[] {
       key: f.key,
       label: typeof f.label === "string" && f.label.trim() ? f.label.trim().slice(0, 60) : f.key,
       type,
+      ...(typeof f.part === "string" && KEY_RE.test(f.part) ? { part: f.part } : {}),
       ...(type === "number" && num(f.min) !== undefined ? { min: num(f.min) } : {}),
       ...(type === "number" && num(f.max) !== undefined ? { max: num(f.max) } : {}),
       ...(type === "number" && num(f.step) !== undefined ? { step: num(f.step) } : {}),
     });
+  }
+  return out;
+}
+
+export function sanitizeParts(input: unknown): CustomPart[] {
+  if (!Array.isArray(input)) return [];
+  const out: CustomPart[] = [];
+  const seen = new Set<string>();
+  for (const raw of input.slice(0, 30)) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const p = raw as Record<string, unknown>;
+    if (typeof p.key !== "string" || !KEY_RE.test(p.key) || seen.has(p.key)) continue;
+    seen.add(p.key);
+    out.push({ key: p.key, label: typeof p.label === "string" && p.label.trim() ? p.label.trim().slice(0, 60) : p.key });
+  }
+  return out;
+}
+
+/** Réglages de placement des parties : seules les parties déclarées, valeurs bornées. */
+export function sanitizePartOverrides(input: unknown, parts: CustomPart[]): Record<string, PartOverride> {
+  const raw = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+  const out: Record<string, PartOverride> = {};
+  const num = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : undefined);
+  for (const p of parts) {
+    const o = raw[p.key];
+    if (typeof o !== "object" || o === null) continue;
+    const v = o as Record<string, unknown>;
+    const next: PartOverride = {};
+    const dx = num(v.dx, -1.5, 1.5), dy = num(v.dy, -1.5, 1.5), s = num(v.s, 0.1, 6), r = num(v.r, -360, 360);
+    if (dx !== undefined && dx !== 0) next.dx = Math.round(dx * 10000) / 10000;
+    if (dy !== undefined && dy !== 0) next.dy = Math.round(dy * 10000) / 10000;
+    if (s !== undefined && s !== 1) next.s = Math.round(s * 1000) / 1000;
+    if (r !== undefined && r !== 0) next.r = Math.round(r * 10) / 10;
+    if (v.hidden === true) next.hidden = true;
+    if (Object.keys(next).length) out[p.key] = next;
   }
   return out;
 }
@@ -83,7 +143,8 @@ export function sanitizeCustomAnimation(input: unknown): CustomAnimation | null 
   const c = input as Record<string, unknown>;
   if (typeof c.code !== "string" || customCodeProblems(c.code).length > 0) return null;
   const times = contractTimes(c.code);
-  return { code: c.code, ...times, fields: sanitizeFields(c.fields) };
+  const parts = sanitizeParts(c.parts);
+  return { code: c.code, ...times, fields: sanitizeFields(c.fields), ...(parts.length ? { parts } : {}) };
 }
 
 /** Valeurs des réglages : uniquement les clés déclarées, texte ≤ 300 caractères ou nombre. */
