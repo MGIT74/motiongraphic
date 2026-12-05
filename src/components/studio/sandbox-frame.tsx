@@ -437,6 +437,7 @@ export default function SandboxTimelineFrame({
             t?: number;
             degraded?: boolean;
             bbox?: unknown;
+            parts?: unknown;
             mode?: string;
             code?: string;
             message?: string;
@@ -532,6 +533,22 @@ export default function SandboxTimelineFrame({
             }
           } else {
             iframeEl.removeAttribute("data-content-box");
+          }
+          // Parties éditables (animations sur mesure) : boîtes validées, gardées en attribut pour le canvas.
+          const parts = Array.isArray(data.parts)
+            ? (data.parts as unknown[])
+                .slice(0, 40)
+                .filter((p): p is { k: string; l: number; t: number; r: number; b: number } => {
+                  const o = p as Record<string, unknown>;
+                  return typeof o?.k === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/.test(o.k) && [o.l, o.t, o.r, o.b].every((v) => typeof v === "number" && Number.isFinite(v) && v > -2 && v < 3);
+                })
+                .map((p) => [p.k, +p.l.toFixed(4), +p.t.toFixed(4), +p.r.toFixed(4), +p.b.toFixed(4)].join(","))
+                .join(";")
+            : "";
+          if ((iframeEl.getAttribute("data-parts") ?? "") !== parts) {
+            if (parts) iframeEl.setAttribute("data-parts", parts);
+            else iframeEl.removeAttribute("data-parts");
+            iframeEl.dispatchEvent(new CustomEvent("mg-content-box", { bubbles: true }));
           }
         }
         const pending = pendingRef.current.get(data.seq);

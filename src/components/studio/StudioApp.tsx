@@ -138,15 +138,28 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
   const cloudErrorShownRef = useRef(false);
   const saveNowRef = useRef<(target: StudioProject) => Promise<void>>(async () => {});
 
-  const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [selectedElementId, setSelectedElementIdState] = useState<string | null>(null);
+  // Copie synchrone : le canvas sélectionne un élément puis une de ses parties dans le même clic.
+  const selectedElementIdRef = useRef<string | null>(null);
+  const setSelectedElementId = useCallback((id: string | null) => {
+    selectedElementIdRef.current = id;
+    setSelectedElementIdState(id);
+  }, []);
   // Disposition mobile (< 1024 px) : panneaux en bas, ouverts depuis la barre d'onglets.
   const compact = useCompactStudio();
   const [sheet, setSheet] = useState<MobileSheetId | null>(null);
   const [fxOpen, setFxOpen] = useState(false);
   // Texte édité sur la scène (double-clic) : valable seulement pour l'élément sélectionné, à l'arrêt.
   const [textEditRaw, setTextEdit] = useState<TextEditState | null>(null);
+  // Partie sélectionnée dans une animation sur mesure (valable pour l'élément sélectionné).
+  const [partSel, setPartSel] = useState<{ id: string; part: string } | null>(null);
+  const selectedPart = partSel && partSel.id === selectedElementId ? partSel.part : null;
+  const selectPart = (part: string | null) => setPartSel(part && selectedElementId ? { id: selectedElementId, part } : null);
   const selectElement = (id: string | null) => {
-    if (id !== selectedElementId) setTextEdit(null);
+    if (id !== selectedElementId) {
+      setTextEdit(null);
+      setPartSel(null);
+    }
     setSelectedElementId(id);
   };
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("saved");
@@ -605,6 +618,8 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
       onDeleteElement={deleteElement}
       onMoveLayer={moveLayer}
       fxOpen={fxOpen}
+      selectedPart={selectedPart}
+      onSelectPart={selectPart}
       letterRange={textEdit && textEdit.anchor !== textEdit.focus ? [Math.min(textEdit.anchor, textEdit.focus), Math.max(textEdit.anchor, textEdit.focus)] : null}
       onToggleFx={() => setFxOpen((v) => !v)}
       onSelectElement={selectElement}
@@ -624,6 +639,8 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
       onDropTemplate={(templateKey) => addElementAt(templateKey, time)}
       textEdit={textEdit}
       onTextEdit={setTextEdit}
+      selectedPart={selectedPart}
+      onSelectPart={(part) => setPartSel(part && selectedElementIdRef.current ? { id: selectedElementIdRef.current, part } : null)}
       compact={compact}
     />
   );

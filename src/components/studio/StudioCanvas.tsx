@@ -5,7 +5,7 @@ import { MousePointerClick, Play } from "lucide-react";
 import type { StudioElement, StudioProject } from "@/lib/studio/project-model";
 import { sceneOffsets } from "@/lib/studio/project-model";
 import { supportsFontSize } from "@/lib/studio/typography";
-import { boxCenter, localToStage, measureContentBox, placeContentAt, stageToLocal, wrapperCenter, type Box, type Pt } from "./canvas-geometry";
+import { boxCenter, localToStage, measureContentBox, measurePartBoxes, placeContentAt, stageToLocal, wrapperCenter, type Box, type PartBox, type Pt } from "./canvas-geometry";
 import StageLayers, { activeElementCount } from "./StageLayers";
 import { ALIGN_EVENT, type AlignEdge } from "./align-events";
 import { replaceSelection, selRange, wordAt, type TextEditState } from "@/lib/studio/text-edit";
@@ -28,6 +28,8 @@ export default function StudioCanvas({
   onDropTemplate,
   textEdit = null,
   onTextEdit,
+  selectedPart = null,
+  onSelectPart,
   compact = false,
 }: {
   project: StudioProject;
@@ -43,6 +45,9 @@ export default function StudioCanvas({
   /** Texte en cours d'édition sur la scène (curseur / sélection de lettres). */
   textEdit?: TextEditState | null;
   onTextEdit?: (state: TextEditState | null) => void;
+  /** Partie sélectionnée dans une animation sur mesure (logo, titre…). */
+  selectedPart?: string | null;
+  onSelectPart?: (part: string | null) => void;
   compact?: boolean;
 }) {
   const [dropping, setDropping] = useState(false);
@@ -56,6 +61,18 @@ export default function StudioCanvas({
   const [editRects, setEditRects] = useState<{ sel: { l: number; t: number; w: number; h: number }[]; caret: { x: number; y: number; h: number } | null } | null>(null);
   const [measured, setMeasured] = useState<{ box: Box; scale: number; x: number; y: number; W: number; H: number; fs: number } | null>(null);
   const [resizeTick, setResizeTick] = useState(0);
+  const [partBoxes, setPartBoxes] = useState<PartBox[]>([]);
+  const partDragRef = useRef<{
+    mode: "move" | "scale";
+    key: string;
+    id: string;
+    p0: Pt;
+    /** Centre de la partie (px locaux) au début du geste. */
+    c0: Pt;
+    o0: { dx: number; dy: number; s: number };
+    frameW: number;
+    frameH: number;
+  } | null>(null);
   useEffect(() => {
     const on = () => setResizeTick((n) => n + 1);
     window.addEventListener("resize", on);
@@ -120,6 +137,7 @@ export default function StudioCanvas({
     }
     const layer = findLayer(selected.id);
     setMeasured(layer ? { box: measureContentBox(layer, stage), scale: selected.scale, x: selected.x, y: selected.y, W: stage.clientWidth, H: stage.clientHeight, fs: selected.config.fontSize ?? 1 } : null);
+    setPartBoxes(layer && selected.custom?.parts?.length ? measurePartBoxes(layer, stage) : []);
   }, [selected, time, playing, project, findLayer, resizeTick, dragging]);
 
   // « Aligner sur la page » (panneau droit) : on décale le calque pour que la boîte
@@ -268,6 +286,47 @@ export default function StudioCanvas({
       return;
     }
     const handle = (e.target as HTMLElement).dataset.handle;
+    // Parties d'une animation sur mesure : poignée de taille, puis clic sur une partie.
+    if (selected?.custom?.parts?.length && onSelectPart && !playing) {
+      const W0 = stage.clientWidth;
+      const H0 = stage.clientHeight;
+      const xf = { x: selected.x, y: selected.y, scale: selected.scale, rotation: selected.rotation };
+      const p = stageToLocal(stagePoint(e), xf, W0, H0);
+      const startPart = (mode: "move" | "scale", box: PartBox) => {
+        const o = selected.config.parts?.[box.key] ?? {};
+        partDragRef.current = {
+          mode,
+          key: box.key,
+          id: selected.id,
+          p0: p,
+          c0: { x: (box.l + box.r) / 2, y: (box.t + box.b) / 2 },
+          o0: { dx: o.dx ?? 0, dy: o.dy ?? 0, s: o.s ?? 1 },
+          frameW: W0 * selected.scale,
+          frameH: H0 * selected.scale,
+        };
+        stage.setPointerCapture(e.pointerId);
+        setDragging(true);
+      };
+      if (handle === "part-scale" && selectedPart) {
+        const box = partBoxes.find((b) => b.key === selectedPart);
+        if (box) {
+          startPart("scale", box);
+          return;
+        }
+      }
+      if (!handle) {
+        // La plus petite partie sous le pointeur (un texte posé sur une forme passe avant).
+        const hitPart = partBoxes
+          .filter((b) => p.x >= b.l && p.x <= b.r && p.y >= b.t && p.y <= b.b)
+          .sort((a, b) => (a.r - a.l) * (a.b - a.t) - (b.r - b.l) * (b.b - b.t))[0];
+        if (hitPart) {
+          onSelectPart(hitPart.key);
+          startPart("move", hitPart);
+          return;
+        }
+        onSelectPart(null);
+      }
+    }
     if (handle && selected && measured) {
       beginDrag(handle === "rot" ? "rotate" : "scale", selected, measured, e);
       return;
@@ -299,6 +358,32 @@ export default function StudioCanvas({
       return;
     }
     onSelectElement(picked.el.id);
+    // Animation sur mesure : un clic sur une partie la sélectionne directement.
+    if (picked.el.custom?.parts?.length && onSelectPart && !playing) {
+      const layer = findLayer(picked.el.id);
+      const boxes = layer ? measurePartBoxes(layer, stage) : [];
+      const p = stageToLocal(q, { x: picked.el.x, y: picked.el.y, scale: picked.el.scale, rotation: picked.el.rotation }, W, H);
+      const hitPart = boxes
+        .filter((b) => p.x >= b.l && p.x <= b.r && p.y >= b.t && p.y <= b.b)
+        .sort((a, b) => (a.r - a.l) * (a.b - a.t) - (b.r - b.l) * (b.b - b.t))[0];
+      onSelectPart(hitPart?.key ?? null);
+      if (hitPart) {
+        const o = picked.el.config.parts?.[hitPart.key] ?? {};
+        partDragRef.current = {
+          mode: "move",
+          key: hitPart.key,
+          id: picked.el.id,
+          p0: p,
+          c0: { x: (hitPart.l + hitPart.r) / 2, y: (hitPart.t + hitPart.b) / 2 },
+          o0: { dx: o.dx ?? 0, dy: o.dy ?? 0, s: o.s ?? 1 },
+          frameW: W * picked.el.scale,
+          frameH: H * picked.el.scale,
+        };
+        stage.setPointerCapture(e.pointerId);
+        setDragging(true);
+        return;
+      }
+    }
     if (!playing) beginDrag("move", picked.el, picked.m, e);
   };
 
@@ -307,6 +392,25 @@ export default function StudioCanvas({
       const layer = findLayer(editing.id);
       const i = layer ? caretAt(layer, e.clientX, e.clientY, 400) : null;
       if (i !== null && i !== editing.focus) onTextEdit({ ...editing, focus: i });
+      return;
+    }
+    const pd = partDragRef.current;
+    if (pd && stageRef.current && onPatchElement) {
+      const el = scene.elements.find((x) => x.id === pd.id);
+      if (!el) return;
+      const W1 = stageRef.current.clientWidth;
+      const H1 = stageRef.current.clientHeight;
+      const p = stageToLocal(stagePoint(e), { x: el.x, y: el.y, scale: el.scale, rotation: el.rotation }, W1, H1);
+      const cur = el.config.parts?.[pd.key] ?? {};
+      let next: typeof cur;
+      if (pd.mode === "move") {
+        next = { ...cur, dx: pd.o0.dx + (p.x - pd.p0.x) / pd.frameW, dy: pd.o0.dy + (p.y - pd.p0.y) / pd.frameH };
+      } else {
+        const d0 = Math.hypot(pd.p0.x - pd.c0.x, pd.p0.y - pd.c0.y) || 1;
+        const d1 = Math.hypot(p.x - pd.c0.x, p.y - pd.c0.y);
+        next = { ...cur, s: Math.round(Math.max(0.1, Math.min(6, pd.o0.s * (d1 / d0))) * 1000) / 1000 };
+      }
+      onPatchElement(pd.id, { config: { ...el.config, parts: { ...(el.config.parts ?? {}), [pd.key]: next } } });
       return;
     }
     const d = dragRef.current;
@@ -360,6 +464,16 @@ export default function StudioCanvas({
 
   const endDrag = (e: RPointerEvent<HTMLDivElement>) => {
     selectingRef.current = false;
+    if (partDragRef.current) {
+      partDragRef.current = null;
+      setDragging(false);
+      try {
+        stageRef.current?.releasePointerCapture(e.pointerId);
+      } catch {
+        /* déjà relâché */
+      }
+      return;
+    }
     if (!dragRef.current) return;
     dragRef.current = null;
     setDragging(false);
@@ -417,7 +531,10 @@ export default function StudioCanvas({
             time={time}
           />
           {editing && editRects ? <TextEditOverlay rects={editRects} /> : null}
-          {selected && measured && !playing ? <SelectionOverlay editing={!!editing} element={selected} box={displayBox(measured, selected)} /> : null}
+          {selected && measured && !playing ? (
+            <SelectionOverlay editing={!!editing || (!!selectedPart && partBoxes.length > 0)} element={selected} box={displayBox(measured, selected)} />
+          ) : null}
+          {selected && !playing && partBoxes.length > 0 ? <PartsOverlay element={selected} boxes={partBoxes} selectedPart={selectedPart} /> : null}
           {guides.v ? <div className="pointer-events-none absolute inset-y-0 left-1/2 z-[97] w-px bg-fuchsia-400/80" aria-hidden="true" /> : null}
           {guides.h ? <div className="pointer-events-none absolute inset-x-0 top-1/2 z-[97] h-px bg-fuchsia-400/80" aria-hidden="true" /> : null}
           {empty ? <EmptyState playing={playing} /> : null}
@@ -498,6 +615,55 @@ function caretAt(layer: HTMLElement, x: number, y: number, pad = 14): number | n
   const line = boxes.filter((b) => dy(b) - best < 2).sort((a, b) => a.r.left - b.r.left);
   for (const b of line) if (x < b.r.left + b.r.width / 2) return b.index;
   return line[line.length - 1].index + 1;
+}
+
+/** Parties d'une animation sur mesure : contour discret pour chacune, poignées sur celle sélectionnée. */
+function PartsOverlay({ element, boxes, selectedPart }: { element: StudioElement; boxes: PartBox[]; selectedPart: string | null }) {
+  const handle = 10;
+  const labels = new Map((element.custom?.parts ?? []).map((p) => [p.key, p.label]));
+  return (
+    <div
+      className="pointer-events-none absolute inset-0 z-[98]"
+      style={{ transform: element.rotation ? `rotate(${element.rotation}deg)` : undefined, transformOrigin: `${element.x}% ${element.y}%` }}
+      aria-hidden="true"
+    >
+      {boxes.map((b) => {
+        const active = b.key === selectedPart;
+        return (
+          <div
+            key={b.key}
+            className="absolute"
+            style={{
+              left: b.l,
+              top: b.t,
+              width: b.r - b.l,
+              height: b.b - b.t,
+              outline: active ? "2px solid rgba(10,132,255,0.95)" : "1px dashed rgba(10,132,255,0.45)",
+            }}
+          >
+            {active ? (
+              <>
+                <span className="absolute -top-5 left-0 whitespace-nowrap rounded bg-accent px-1.5 py-[1px] text-[10px] font-semibold text-white">
+                  {labels.get(b.key) ?? b.key}
+                </span>
+                {(["0% 0%", "100% 0%", "0% 100%", "100% 100%"] as const).map((pos) => {
+                  const [left, top] = pos.split(" ");
+                  return (
+                    <span
+                      key={pos}
+                      data-handle="part-scale"
+                      className="absolute rounded-full border border-white bg-accent"
+                      style={{ left, top, width: handle, height: handle, marginLeft: -handle / 2, marginTop: -handle / 2, cursor: "nwse-resize", pointerEvents: "auto", touchAction: "none" }}
+                    />
+                  );
+                })}
+              </>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 function SelectionOverlay({ element, box, editing = false }: { element: StudioElement; box: Box; editing?: boolean }) {

@@ -142,3 +142,38 @@ export function measureContentBox(layer: HTMLElement, stage: HTMLElement): Box {
 export function boxCenter(box: Box): Pt {
   return { x: (box.l + box.r) / 2, y: (box.t + box.b) / 2 };
 }
+
+/** Boîte d'une partie éditable (animation sur mesure), en px de scène (calque non pivoté). */
+export interface PartBox {
+  key: string;
+  l: number;
+  t: number;
+  r: number;
+  b: number;
+}
+
+/** Boîtes des parties rapportées par le bac à sable (attribut data-parts de l'iframe). */
+export function measurePartBoxes(layer: HTMLElement, stage: HTMLElement): PartBox[] {
+  const frame = layer.querySelector<HTMLIFrameElement>("iframe[data-parts]");
+  if (!frame) return [];
+  const saved = layer.style.transform;
+  layer.style.transform = "none";
+  try {
+    const origin = stage.getBoundingClientRect();
+    const fr = frame.getBoundingClientRect();
+    const pad = 4;
+    return (frame.getAttribute("data-parts") ?? "")
+      .split(";")
+      .map((row) => row.split(","))
+      .filter((c) => c.length === 5 && c.slice(1).every((v) => Number.isFinite(Number(v))))
+      .map(([key, l, t, r, b]) => ({
+        key,
+        l: fr.left - origin.left + Number(l) * fr.width - pad,
+        t: fr.top - origin.top + Number(t) * fr.height - pad,
+        r: fr.left - origin.left + Number(r) * fr.width + pad,
+        b: fr.top - origin.top + Number(b) * fr.height + pad,
+      }));
+  } finally {
+    layer.style.transform = saved;
+  }
+}

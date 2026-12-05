@@ -8,7 +8,7 @@ import { customElementKind } from "@/lib/templates/custom-model";
 import { registerCustomStudioTemplates } from "./template-registry";
 import { publishedStudioCustomTemplates } from "@/lib/render/server-projects";
 import { isSafeColor } from "@/lib/animations/config";
-import { contractTimes, CUSTOM_CODE_KEY, customCodeProblems, sanitizeFieldValues, sanitizeFields } from "./custom-animation";
+import { contractTimes, CUSTOM_CODE_KEY, customCodeProblems, sanitizeFieldValues, sanitizeFields, sanitizePartOverrides, sanitizeParts } from "./custom-animation";
 import { BRAND_FONTS, isBrandFont } from "@/lib/brand/fonts";
 import {
   addMediaAsset,
@@ -621,7 +621,9 @@ export const MCP_PROJECT_TOOLS = [
       "Contrat obligatoire, déterministe : `window.__MGS_TIMELINE__ = { duration, outAt, renderAt(time, params) { … } }` — renderAt dessine l'image à l'instant `time` (s) dans document.body (DOM/SVG/canvas, plein cadre, fond transparent). " +
       "Interdit : setTimeout, setInterval, requestAnimationFrame, Date, Math.random, animations CSS, réseau, stockage. Le rendu doit être identique pour un même `time`. " +
       "`fields` déclare les réglages éditables (text / color / number) avec leur valeur ; ils arrivent dans `params.fields.<key>` à chaque image. Déclarez en réglage tout texte, couleur ou chiffre que le client voudra changer. " +
-      "Aussi disponibles dans params : primaryColor, accentColor, fontCss (police choisie), fontSize, lineHeight, letterSpacing, wordSpacing, align. Vérifiez le résultat avec preview_frame.",
+      "Aussi disponibles dans params : primaryColor, accentColor, fontCss (police choisie), fontSize, lineHeight, letterSpacing, wordSpacing, align. " +
+      "PARTIES ÉDITABLES : marquez chaque élément visible (logo, titre, sous-titre, bouton, forme…) avec l'attribut data-part=\"<clé>\" sur un élément en display:block / inline-block / flex (pas un span inline), et déclarez-le dans `parts` ([{ key, label }]). Le client le sélectionne sur la scène et le déplace, redimensionne, tourne ou masque : le Studio applique ces réglages après chaque renderAt via les propriétés CSS translate / scale / rotate et visibility — ne les utilisez donc pas vous-même sur ces éléments (utilisez transform). Rattachez chaque réglage à sa partie avec `part`. " +
+      "Vérifiez le résultat avec preview_frame.",
     inputSchema: {
       type: "object",
       required: ["project_id", "code"],
@@ -630,15 +632,21 @@ export const MCP_PROJECT_TOOLS = [
         scene_index: { type: "number" },
         label: { type: "string", description: "Nom du calque dans le Studio." },
         code: { type: "string", description: "JavaScript du contrat __MGS_TIMELINE__ (60 000 caractères max)." },
+        parts: {
+          type: "array",
+          description: "Parties éditables sur la scène : [{ key, label }] — une par élément marqué data-part.",
+          items: { type: "object", required: ["key", "label"], properties: { key: { type: "string" }, label: { type: "string" } } },
+        },
         fields: {
           type: "array",
-          description: "Réglages éditables : [{ key, label, type: text|color|number, value, min?, max?, step? }].",
+          description: "Réglages éditables : [{ key, label, type: text|color|number, value, part?, min?, max?, step? }].",
           items: {
             type: "object",
             required: ["key", "type", "value"],
             properties: {
               key: { type: "string" },
               label: { type: "string" },
+              part: { type: "string", description: "Clé de la partie à laquelle appartient ce réglage." },
               type: { type: "string", enum: ["text", "color", "number"] },
               value: {},
               min: { type: "number" },
@@ -669,6 +677,7 @@ export const MCP_PROJECT_TOOLS = [
       const problems = customCodeProblems(code);
       if (problems.length) throw new McpToolError(`Code refusé : ${problems.join(" ")}`);
       const fields = sanitizeFields(input.fields);
+      const parts = sanitizeParts(input.parts);
       const values = sanitizeFieldValues(Object.fromEntries((Array.isArray(input.fields) ? input.fields : []).map((f) => [(f as { key?: string }).key, (f as { value?: unknown }).value])), fields);
       const times = contractTimes(code);
       const label = typeof input.label === "string" && input.label.trim() ? input.label.trim().slice(0, 60) : "Animation sur mesure";
@@ -683,20 +692,20 @@ export const MCP_PROJECT_TOOLS = [
           scale: optNumber(input, "scale"),
           label,
         }),
-        custom: { code, ...times, fields },
+        custom: { code, ...times, fields, ...(parts.length ? { parts } : {}) },
       };
       const next = {
         ...project,
         scenes: project.scenes.map((scene, i) => (i === sceneIdx ? { ...scene, elements: [...scene.elements, element] } : scene)),
       };
       await persistProject(requireValid(next), userId, project);
-      return JSON.stringify({ ok: true, element_id: element.id, scene_index: sceneIdx, contract: times, fields: fields.map((f) => f.key), studio_url: studioUrl(projectId) });
+      return JSON.stringify({ ok: true, element_id: element.id, scene_index: sceneIdx, contract: times, fields: fields.map((f) => f.key), parts: parts.map((p) => p.key), studio_url: studioUrl(projectId) });
     },
   },
   {
     name: "update_custom_animation",
     description:
-      "Modifie une animation sur mesure : nouveau code (même contrat que add_custom_animation), nouvelle liste de réglages, et/ou nouvelles valeurs (`values` : { key: valeur }). Les valeurs déjà choisies par le client sont conservées pour les réglages qui existent encore.",
+      "Modifie une animation sur mesure : nouveau code (même contrat que add_custom_animation), nouvelle liste de réglages (`fields`), de parties (`parts`), et/ou nouvelles valeurs (`values` : { key: valeur }). Les valeurs et placements déjà choisis par le client sont conservés pour les réglages et parties qui existent encore : lisez d'abord get_timeline pour partir de la version retouchée par le client.",
     inputSchema: {
       type: "object",
       required: ["project_id", "element_id"],
@@ -705,6 +714,7 @@ export const MCP_PROJECT_TOOLS = [
         element_id: { type: "string" },
         code: { type: "string" },
         fields: { type: "array", items: { type: "object" } },
+        parts: { type: "array", items: { type: "object" } },
         values: { type: "object" },
         label: { type: "string" },
       },
@@ -731,12 +741,20 @@ export const MCP_PROJECT_TOOLS = [
         custom = { ...custom, fields: sanitizeFields(input.fields) };
         newDefaults = Object.fromEntries(input.fields.map((f) => [(f as { key?: string }).key, (f as { value?: unknown }).value]));
       }
+      if (Array.isArray(input.parts)) {
+        const parts = sanitizeParts(input.parts);
+        custom = { ...custom, ...(parts.length ? { parts } : { parts: undefined }) };
+      }
       const merged = { ...newDefaults, ...(element.config.fields ?? {}), ...((input.values as Record<string, unknown> | undefined) ?? {}) };
       const updated = {
         ...element,
         custom,
         ...(typeof input.label === "string" && input.label.trim() ? { label: input.label.trim().slice(0, 60) } : {}),
-        config: { ...element.config, fields: sanitizeFieldValues(merged, custom.fields) },
+        config: {
+          ...element.config,
+          fields: sanitizeFieldValues(merged, custom.fields),
+          parts: sanitizePartOverrides(element.config.parts, custom.parts ?? []),
+        },
       };
       const next = {
         ...project,
