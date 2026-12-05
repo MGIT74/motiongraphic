@@ -17,6 +17,18 @@ export interface ShowcasePublicItem {
   author_handle: string | null;
   prompt_location: PromptLocation | null;
   title: string | null;
+  prompt_text: string | null;
+  published_at: string | null;
+}
+
+export const PROMPT_TEXT_MAX = 8000;
+
+/** Texte de prompt nettoyé (optionnel) : null si vide, tronqué à 8000 caractères. */
+export function cleanPromptText(input: unknown): string | null {
+  if (typeof input !== "string") return null;
+   
+  const t = input.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim();
+  return t ? t.slice(0, PROMPT_TEXT_MAX) : null;
 }
 
 /** Lien de post X normalisé (x.com, sans paramètres) + identifiant de l'auteur, ou null. */
@@ -42,6 +54,7 @@ export interface SubmissionInput {
   prompt_location: PromptLocation;
   type: ShowcaseType;
   size: number;
+  prompt_text: string | null;
 }
 
 /** Valide le corps d'une soumission ; renvoie l'entrée propre ou le message d'erreur (en français). */
@@ -55,7 +68,7 @@ export function validateSubmission(body: unknown): { ok: true; value: Submission
   const size = Number(b.size);
   if (!Number.isFinite(size) || size <= 0) return { ok: false, error: "Fichier vidéo manquant." };
   if (size > SHOWCASE_MAX_BYTES) return { ok: false, error: "Vidéo trop lourde (25 Mo maximum)." };
-  return { ok: true, value: { post_url: post.url, handle: post.handle, prompt_location: b.prompt_location as PromptLocation, type: b.type as ShowcaseType, size } };
+  return { ok: true, value: { post_url: post.url, handle: post.handle, prompt_location: b.prompt_location as PromptLocation, type: b.type as ShowcaseType, size, prompt_text: cleanPromptText(b.prompt_text) } };
 }
 
 export const pendingKey = (id: string, type: ShowcaseType) => `showcase/pending/${id}.${SHOWCASE_TYPES[type]}`;
