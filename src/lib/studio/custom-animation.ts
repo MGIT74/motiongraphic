@@ -117,6 +117,28 @@ export function sanitizePartOverrides(input: unknown, parts: CustomPart[]): Reco
   return out;
 }
 
+const PART_LABELS: Record<string, string> = {
+  logo: "Logo", title: "Titre", headline: "Titre", subtitle: "Sous-titre", text: "Texte", label: "Légende",
+  caption: "Légende", button: "Bouton", cta: "Bouton", number: "Nombre", counter: "Compteur", ring: "Anneau",
+  underline: "Soulignement", line: "Ligne", card: "Carte", image: "Image", icon: "Icône", shape: "Forme",
+  background: "Fond", badge: "Badge", price: "Prix", date: "Date", name: "Nom", quote: "Citation",
+};
+
+/**
+ * Parties lues dans le code (data-part="clé" ou setAttribute("data-part", "clé")) et
+ * dans les réglages (field.part), quand l'animation ne les déclare pas explicitement.
+ */
+export function inferParts(code: string, fields: CustomField[] = []): CustomPart[] {
+  const keys: string[] = [];
+  const add = (k: string | undefined) => {
+    if (k && KEY_RE.test(k) && !keys.includes(k) && keys.length < 30) keys.push(k);
+  };
+  const re = /data-part\\?["']?\s*(?:=|,)\s*\\?["']([a-zA-Z][a-zA-Z0-9_]{0,31})\\?["']/g;
+  for (let m = re.exec(code); m; m = re.exec(code)) add(m[1]);
+  for (const f of fields) add(f.part);
+  return keys.map((key) => ({ key, label: PART_LABELS[key] ?? key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, " ") }));
+}
+
 /** Problèmes bloquants du code (sécurité + contrat déterministe) ; vide = accepté. */
 export function customCodeProblems(code: string): string[] {
   if (code.length > CUSTOM_CODE_MAX) return [`Code trop long (${CUSTOM_CODE_MAX} caractères maximum).`];
@@ -143,8 +165,10 @@ export function sanitizeCustomAnimation(input: unknown): CustomAnimation | null 
   const c = input as Record<string, unknown>;
   if (typeof c.code !== "string" || customCodeProblems(c.code).length > 0) return null;
   const times = contractTimes(c.code);
-  const parts = sanitizeParts(c.parts);
-  return { code: c.code, ...times, fields: sanitizeFields(c.fields), ...(parts.length ? { parts } : {}) };
+  const fields = sanitizeFields(c.fields);
+  const declared = sanitizeParts(c.parts);
+  const parts = declared.length ? declared : inferParts(c.code, fields);
+  return { code: c.code, ...times, fields, ...(parts.length ? { parts } : {}) };
 }
 
 /** Valeurs des réglages : uniquement les clés déclarées, texte ≤ 300 caractères ou nombre. */
