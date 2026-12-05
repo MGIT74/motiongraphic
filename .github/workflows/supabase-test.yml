@@ -41,7 +41,9 @@ jobs:
           cd .supabase-ci
           supabase init --force
           # Port de la boîte mail de capture déplacé : 54324 est parfois déjà pris sur le runner.
-          sed -i -E '/^\[(inbucket|mailpit)\]/,/^\[/ s/^port = 54324/port = 54334/' supabase/config.toml
+          CONF=$(find . -name config.toml | head -1); echo "config : $CONF"
+          sed -i -E '/^\[(inbucket|mailpit)\]/,/^\[/ s/^port = 54324/port = 54334/' "$CONF"
+          grep -n "5433[0-9]\|54324" "$CONF" || true
           supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
 
       - name: Appliquer les migrations (0001 -> dernière)
