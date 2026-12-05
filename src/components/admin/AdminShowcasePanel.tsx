@@ -1,0 +1,200 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, ExternalLink, Loader2, Pin, PinOff, Trash2, Upload, Undo2, X } from "lucide-react";
+
+interface Item {
+  id: string;
+  created_at: string;
+  source: "community" | "motiongraphic";
+  status: "pending" | "published" | "rejected";
+  post_url: string | null;
+  author_handle: string | null;
+  prompt_location: "main" | "comments" | "separate" | null;
+  title: string | null;
+  video_bytes: number | null;
+  sort_order: number;
+  preview_url: string;
+}
+
+const PROMPT_LABEL = { main: "dans le post", comments: "en commentaire", separate: "post séparé" } as const;
+const TABS = [
+  { key: "pending", label: "À valider" },
+  { key: "published", label: "Publiées" },
+  { key: "rejected", label: "Refusées" },
+] as const;
+
+/** Modération de la galerie publique (motiongraphic.si). */
+export default function AdminShowcasePanel() {
+  const [items, setItems] = useState<Item[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<Item["status"]>("pending");
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const res = await fetch("/api/admin/showcase", { cache: "no-store" });
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; items?: Item[]; error?: string };
+    if (!json.ok) {
+      setError(json.error ?? "Lecture impossible.");
+      setItems([]);
+      return;
+    }
+    setError(null);
+    setItems(json.items ?? []);
+  }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- chargement initial
+    void load();
+  }, [load]);
+
+  const act = async (id: string, action: string) => {
+    setBusy(id);
+    const res = await fetch(`/api/admin/showcase/${id}`, action === "delete" ? { method: "DELETE" } : { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action }) });
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!json.ok) setError(json.error ?? "Action impossible.");
+    await load();
+    setBusy(null);
+  };
+
+  const shown = (items ?? []).filter((i) => i.status === tab);
+  return (
+    <div className="mt-8">
+      <AddOwnVideo onDone={load} />
+      {error ? <p className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</p> : null}
+      <div className="mt-8 flex gap-2">
+        {TABS.map((t) => {
+          const n = (items ?? []).filter((i) => i.status === t.key).length;
+          return (
+            <button key={t.key} type="button" onClick={() => setTab(t.key)} className={`cursor-pointer rounded-full px-4 py-2 text-sm ${tab === t.key ? "bg-accent text-white" : "border border-line text-muted hover:text-ink"}`}>
+              {t.label} · {n}
+            </button>
+          );
+        })}
+      </div>
+      {items === null ? (
+        <p className="mt-8 flex items-center gap-2 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin" /> Chargement…</p>
+      ) : shown.length === 0 ? (
+        <p className="mt-8 text-sm text-muted">Rien ici pour le moment.</p>
+      ) : (
+        <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {shown.map((it) => (
+            <article key={it.id} className="overflow-hidden rounded-2xl border border-line bg-surface">
+              <video src={it.preview_url} className="aspect-video w-full bg-black object-contain" controls muted loop playsInline preload="metadata" />
+              <div className="space-y-2 p-4 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-semibold">{it.title || (it.author_handle ? `@${it.author_handle}` : "MotionGraphic")}</span>
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${it.source === "motiongraphic" ? "bg-accent/15 text-accent" : "bg-elevated text-muted"}`}>
+                    {it.source === "motiongraphic" ? "MotionGraphic" : "Communauté"}
+                  </span>
+                </div>
+                <p className="text-xs text-muted">
+                  {new Date(it.created_at).toLocaleString("fr-FR")}
+                  {it.video_bytes ? ` · ${(it.video_bytes / 1048576).toFixed(1)} Mo` : ""}
+                  {it.prompt_location ? ` · prompt ${PROMPT_LABEL[it.prompt_location]}` : ""}
+                </p>
+                {it.post_url ? (
+                  <a href={it.post_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
+                    Voir le post X (vérifier la vidéo et le prompt) <ExternalLink className="h-3 w-3" />
+                  </a>
+                ) : null}
+                <div className="flex flex-wrap gap-2 pt-2">
+                  {it.status !== "published" ? (
+                    <Btn busy={busy === it.id} onClick={() => act(it.id, "publish")} primary><Check className="h-3.5 w-3.5" /> Publier</Btn>
+                  ) : (
+                    <>
+                      <Btn busy={busy === it.id} onClick={() => act(it.id, "unpublish")}><Undo2 className="h-3.5 w-3.5" /> Retirer</Btn>
+                      <Btn busy={busy === it.id} onClick={() => act(it.id, it.sort_order > 0 ? "unpin" : "pin")}>
+                        {it.sort_order > 0 ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />} {it.sort_order > 0 ? "Désépingler" : "Épingler en tête"}
+                      </Btn>
+                    </>
+                  )}
+                  {it.status === "pending" ? <Btn busy={busy === it.id} onClick={() => act(it.id, "reject")}><X className="h-3.5 w-3.5" /> Refuser</Btn> : null}
+                  <Btn busy={busy === it.id} onClick={() => confirm("Supprimer définitivement cette vidéo ?") && act(it.id, "delete")}><Trash2 className="h-3.5 w-3.5" /> Supprimer</Btn>
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Btn({ children, onClick, busy, primary }: { children: React.ReactNode; onClick: () => void; busy?: boolean; primary?: boolean }) {
+  return (
+    <button type="button" disabled={busy} onClick={onClick} className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold disabled:opacity-50 ${primary ? "bg-accent text-white hover:bg-accent/85" : "border border-line text-ink hover:border-accent/50"}`}>
+      {children}
+    </button>
+  );
+}
+
+/** Ajout direct d'une vidéo MotionGraphic (publiée tout de suite). */
+function AddOwnVideo({ onDone }: { onDone: () => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [title, setTitle] = useState("");
+  const [postUrl, setPostUrl] = useState("");
+  const [progress, setProgress] = useState<number | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+
+  const send = async () => {
+    if (!file) return;
+    setMsg(null);
+    setProgress(0);
+    try {
+      const res = await fetch("/api/admin/showcase", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title, post_url: postUrl || undefined, type: file.type, size: file.size }),
+      });
+      const json = (await res.json()) as { ok?: boolean; id?: string; upload_url?: string; content_type?: string; error?: string };
+      if (!json.ok || !json.upload_url || !json.id) throw new Error(json.error ?? "Envoi refusé.");
+      await putWithProgress(json.upload_url, file, json.content_type ?? file.type, setProgress);
+      const pub = await fetch(`/api/admin/showcase/${json.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "publish" }) });
+      const pj = (await pub.json()) as { ok?: boolean; error?: string };
+      if (!pj.ok) throw new Error(pj.error ?? "Publication impossible.");
+      setFile(null);
+      setTitle("");
+      setPostUrl("");
+      if (input.current) input.current.value = "";
+      setMsg("Vidéo publiée sur le site.");
+      onDone();
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "Erreur.");
+    } finally {
+      setProgress(null);
+    }
+  };
+
+  return (
+    <section className="rounded-2xl border border-line bg-surface p-5">
+      <h2 className="font-semibold">Ajouter une vidéo MotionGraphic</h2>
+      <p className="mt-1 text-xs text-muted">MP4 ou WebM, 25 Mo maximum (idéalement 5 à 20 s, en boucle). Publiée directement.</p>
+      <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Titre (optionnel)" maxLength={80} className="h-10 rounded-lg border border-line bg-background px-3 text-sm" />
+        <input value={postUrl} onChange={(e) => setPostUrl(e.target.value)} placeholder="Lien X (optionnel)" className="h-10 rounded-lg border border-line bg-background px-3 text-sm" />
+        <input ref={input} type="file" accept="video/mp4,video/webm" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-xs text-muted file:mr-2 file:h-10 file:cursor-pointer file:rounded-lg file:border-0 file:bg-elevated file:px-3 file:text-ink" />
+      </div>
+      <div className="mt-3 flex items-center gap-3">
+        <button type="button" disabled={!file || progress !== null} onClick={send} className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-accent px-4 text-sm font-semibold text-white disabled:opacity-50">
+          {progress !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+          {progress !== null ? `Envoi ${Math.round(progress * 100)} %` : "Publier"}
+        </button>
+        {msg ? <span className="text-xs text-muted">{msg}</span> : null}
+      </div>
+    </section>
+  );
+}
+
+function putWithProgress(url: string, file: File, type: string, onProgress: (p: number) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    xhr.setRequestHeader("content-type", type);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`R2 a refusé le fichier (${xhr.status}).`)));
+    xhr.onerror = () => reject(new Error("Envoi vers R2 impossible (CORS du bucket ?)."));
+    xhr.send(file);
+  });
+}
