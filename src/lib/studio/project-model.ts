@@ -119,6 +119,36 @@ export interface ProjectAudio {
   length?: number;
   /** Piste coupée (œil fermé) : ni lue dans le Studio ni mixée à l'export. */
   muted?: boolean;
+  /** Mots de la voix off (t = instant dans le FICHIER, s) : repères d'aimantation sur la timeline. */
+  words?: AudioWord[];
+}
+
+export interface AudioWord {
+  t: number;
+  w: string;
+}
+
+/** Mots horodatés (instants dans le fichier), triés, bornés. */
+export function sanitizeWords(input: unknown): AudioWord[] {
+  if (!Array.isArray(input)) return [];
+  const out: AudioWord[] = [];
+  for (const raw of input.slice(0, 4000)) {
+    const r = raw as { t?: unknown; start?: unknown; w?: unknown; word?: unknown; text?: unknown };
+    const t = typeof r?.t === "number" ? r.t : typeof r?.start === "number" ? r.start : NaN;
+    const w = [r?.w, r?.word, r?.text].find((v) => typeof v === "string") as string | undefined;
+    if (!Number.isFinite(t) || t < 0 || t > 3600 || !w || !w.trim()) continue;
+    out.push({ t: Math.round(t * 1000) / 1000, w: w.trim().slice(0, 40) });
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+/** Mots audibles, en temps de la vidéo (début du bloc + décalage dans le fichier). */
+export function audioWordsOnTimeline(audio: ProjectAudio | undefined, assetDuration: number | undefined, projectDuration: number): AudioWord[] {
+  if (!audio?.words?.length) return [];
+  const len = audioClipLength(audio, assetDuration, projectDuration);
+  return audio.words
+    .filter((w) => w.t >= audio.trimStart && w.t < audio.trimStart + len)
+    .map((w) => ({ t: audio.start + (w.t - audio.trimStart), w: w.w }));
 }
 
 export interface StudioElement {
@@ -514,6 +544,10 @@ export function sanitizeAudio(input: unknown): ProjectAudio | null {
     fadeOut: finiteOr(a.fadeOut, 1.5, 0, 10),
     ...(a.length !== undefined && a.length !== null ? { length: finiteOr(a.length, 1, 0.1, 3600) } : {}),
     ...(a.muted === true ? { muted: true } : {}),
+    ...(() => {
+      const words = sanitizeWords(a.words);
+      return words.length ? { words } : {};
+    })(),
   };
 }
 

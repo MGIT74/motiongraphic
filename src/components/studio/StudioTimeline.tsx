@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useRef, useState, type DragEvent, type PointerEvent, type WheelEvent } from "react";
 import { AudioLines, Eye, EyeOff, Film, Image as ImageIcon, Magnet, Minus, Plus, Sparkles } from "lucide-react";
 import type { ProjectAudio, StudioElement, StudioProject } from "@/lib/studio/project-model";
-import { audioClipLength, roundToFrame, sceneOffsets } from "@/lib/studio/project-model";
+import { audioClipLength, audioWordsOnTimeline, roundToFrame, sceneOffsets } from "@/lib/studio/project-model";
 import { TEMPLATE_DRAG_TYPE } from "./TemplateLibrary";
 
 const ZOOM_MIN = 24;
@@ -30,6 +30,28 @@ interface DragState {
   duration: number;
   /** Repère d'aimantation actif (temps global), pour la ligne guide. */
   guide: number | null;
+  /** Ce qui s'est aimanté (« Titre → mot « Studio » »). */
+  guideLabel?: string;
+}
+
+interface SnapPoint {
+  t: number;
+  label?: string;
+}
+
+/** Instants (relatifs au début du bloc) des repères d'une animation sur mesure. */
+function blockCues(element: StudioElement): { t: number; label: string }[] {
+  const c = element.custom;
+  if (!c?.parts?.length) return [];
+  const offset = c.offset ?? 0;
+  const own = c.group?.part;
+  const out: { t: number; label: string }[] = [];
+  for (const p of c.parts) {
+    if (own && p.key !== own) continue;
+    if (p.in !== undefined && p.in - offset > 0.02 && p.in - offset < element.duration - 0.02) out.push({ t: p.in - offset, label: `${p.label} (entrée)` });
+    if (p.out !== undefined && p.out - offset > 0.02 && p.out - offset < element.duration - 0.02) out.push({ t: p.out - offset, label: `${p.label} (sortie)` });
+  }
+  return out;
 }
 
 /**
@@ -89,6 +111,7 @@ export default function StudioTimeline({
   // Mobile : pistes un peu plus basses pour que tout tienne sans défilement vertical.
   const LANE_PX = compact ? 40 : 48;
   const [snapOn, setSnapOn] = useState(true);
+  const audioWords = audioWordsOnTimeline(project.audio, project.media.find((m) => m.id === project.audio?.assetId)?.duration, duration);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
 
@@ -240,31 +263,37 @@ export default function StudioTimeline({
 
   /* ------------------------------- aimantation -------------------------------- */
   /** Repères (temps relatifs à la scène) pour l'élément `exceptId`. */
-  const snapPoints = (exceptId: string): number[] => {
+  const snapPoints = (exceptId: string): SnapPoint[] => {
     const { sceneIndex: si, offset } = ownerOf(exceptId);
     const scene = project.scenes[si];
     if (!scene) return [];
-    const pts = [0, scene.duration, roundToFrame(time - offset)];
+    const pts: SnapPoint[] = [{ t: 0 }, { t: scene.duration }, { t: roundToFrame(time - offset), label: "curseur" }];
     for (const el of scene.elements) {
       if (el.id === exceptId) continue;
-      pts.push(el.start, el.start + el.duration);
+      pts.push({ t: el.start }, { t: el.start + el.duration });
+      for (const c of blockCues(el)) pts.push({ t: el.start + c.t, label: c.label });
     }
-    for (let s = 1; s < scene.duration; s++) pts.push(s);
+    for (let s = 1; s < scene.duration; s++) pts.push({ t: s });
+    // Mots de la voix off (prioritaires à distance égale : ajoutés en dernier, comparaison stricte inversée plus bas).
+    for (const w of audioWords) {
+      const t = w.t - offset;
+      if (t >= 0 && t <= scene.duration) pts.push({ t, label: `« ${w.w} »` });
+    }
     return pts;
   };
   /** Aimante `value` au repère le plus proche (sous SNAP_PX) ; renvoie aussi le repère. */
-  const snapValue = (value: number, points: number[], enabled: boolean): { value: number; guide: number | null } => {
-    if (!enabled) return { value, guide: null };
-    let best: number | null = null;
+  const snapValue = (value: number, points: SnapPoint[], enabled: boolean): { value: number; guide: number | null; label?: string; dist: number } => {
+    if (!enabled) return { value, guide: null, dist: Infinity };
+    let best: SnapPoint | null = null;
     let bestDist = SNAP_PX / pxPerSec;
     for (const p of points) {
-      const d = Math.abs(p - value);
-      if (d < bestDist) {
+      const d = Math.abs(p.t - value);
+      if (d <= bestDist && (d < bestDist || p.label)) {
         bestDist = d;
         best = p;
       }
     }
-    return best === null ? { value, guide: null } : { value: best, guide: best };
+    return best === null ? { value, guide: null, dist: Infinity } : { value: best.t, guide: best.t, label: best.label, dist: bestDist };
   };
 
   /* ------------------------------ glisser élément ---------------------------- */
@@ -300,6 +329,7 @@ export default function StudioTimeline({
     (e.target as Element).setPointerCapture?.(e.pointerId);
     const startX = e.clientX;
     const points = snapPoints(element.id);
+    const cues = blockCues(element);
     const sceneId = scene.id;
     const maxStart = Math.max(0, scene.duration - 0.2);
     let moved = false;
@@ -316,35 +346,39 @@ export default function StudioTimeline({
       let start = element.start;
       let dur = element.duration;
       let guide: number | null = null;
+      let guideLabel: string | undefined;
 
       if (mode === "move") {
         const raw = Math.max(0, Math.min(maxStart, element.start + delta));
-        // Le début ou la fin s'aimante, selon le repère le plus proche.
-        const byStart = snapValue(raw, points, snapping);
-        const byEnd = snapValue(raw + element.duration, points, snapping);
-        if (byStart.guide !== null && (byEnd.guide === null || Math.abs(byStart.value - raw) <= Math.abs(byEnd.value - raw - element.duration))) {
-          start = byStart.value;
-          guide = byStart.guide;
-        } else if (byEnd.guide !== null) {
-          start = byEnd.value - element.duration;
-          guide = byEnd.guide;
-        } else {
-          start = raw;
+        // Le début, la fin ou un repère du bloc (entrée d'un élément) s'aimante, selon le plus proche.
+        const anchors: { at: number; label?: string }[] = [{ at: 0, label: "Début" }, { at: element.duration, label: "Fin" }, ...cues.map((c) => ({ at: c.t, label: c.label }))];
+        let bestDist = Infinity;
+        start = raw;
+        for (const a of anchors) {
+          const r = snapValue(raw + a.at, points, snapping);
+          if (r.guide !== null && r.dist < bestDist) {
+            bestDist = r.dist;
+            start = r.value - a.at;
+            guide = r.guide;
+            guideLabel = r.label ? `${a.label} → ${r.label}` : undefined;
+          }
         }
         start = Math.max(0, Math.min(maxStart, start));
       } else if (mode === "trim-end") {
         const end = snapValue(element.start + Math.max(0.5, element.duration + delta), points, snapping);
         dur = Math.max(0.5, Math.min(120, end.value - element.start));
         guide = end.guide;
+        guideLabel = end.label;
       } else {
         const end = element.start + element.duration;
         const s = snapValue(Math.max(0, Math.min(end - 0.5, element.start + delta)), points, snapping);
         start = Math.max(0, Math.min(end - 0.5, s.value));
         dur = end - start;
         guide = s.guide;
+        guideLabel = s.label;
       }
       last = { start: roundToFrame(start), duration: roundToFrame(dur) };
-      setDrag({ elementId: element.id, mode, ...last, guide });
+      setDrag({ elementId: element.id, mode, ...last, guide, guideLabel });
       onChangeTiming(sceneId, element.id, last, gesture);
     };
     const onUp = () => {
@@ -509,6 +543,7 @@ export default function StudioTimeline({
       data-drag-tooltip
     >
       {drag.mode === "trim-end" ? `Durée ${fmt(drag.duration)} s` : drag.mode === "trim-start" ? `Début ${fmt(drag.start)} s · durée ${fmt(drag.duration)} s` : `Début ${fmt(drag.start)} s → fin ${fmt(drag.start + drag.duration)} s`}
+      {drag.guideLabel ? <span className="ml-1.5 text-amber-300">· {drag.guideLabel}</span> : null}
     </span>
   ) : null;
 
@@ -688,6 +723,22 @@ export default function StudioTimeline({
                       aria-label="Raccourcir le début"
                     />
                     ♪ <span className="truncate">{asset?.name ?? "Musique"}</span>
+                    {/* Mots de la voix off (repères d'aimantation) */}
+                    {audioWords.map((w, i) => {
+                      const x = (w.t - audio.start) * pxPerSec;
+                      const next = audioWords[i + 1];
+                      const room = next ? (next.t - w.t) * pxPerSec : 80;
+                      return (
+                        <span key={i} className="pointer-events-none absolute bottom-0 h-[18px]" style={{ left: x }} data-word>
+                          <span className="absolute bottom-0 left-0 h-full w-px bg-emerald-300/50" />
+                          {room > 22 ? (
+                            <span className="absolute bottom-0.5 left-1 truncate font-mono text-[8px] font-normal normal-case text-emerald-100/70" style={{ maxWidth: room - 6 }}>
+                              {w.w}
+                            </span>
+                          ) : null}
+                        </span>
+                      );
+                    })}
                     <span
                       onPointerDown={(e) => onAudioDown("trim-end", e)}
                       className="absolute inset-y-0 right-0 w-2.5 cursor-ew-resize bg-emerald-400/40 hover:bg-emerald-400/70"
