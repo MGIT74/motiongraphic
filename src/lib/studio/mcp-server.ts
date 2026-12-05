@@ -1282,6 +1282,12 @@ export const MCP_PROJECT_TOOLS = [
         trim_start: { type: "number", description: "Instant de départ dans le fichier audio (s)." },
         fade_in: { type: "number" },
         fade_out: { type: "number" },
+        words: {
+          type: "array",
+          description:
+            "Voix off : mots horodatés [{ t, w }] (t = début du mot en secondes DANS LE FICHIER audio, ex. depuis une transcription). Affichés sur la piste audio ; les blocs et leurs repères s'y aimantent. [] efface.",
+          items: { type: "object", properties: { t: { type: "number" }, w: { type: "string" } } },
+        },
       },
     },
     run: async (input: McpInput) => {
@@ -1303,10 +1309,12 @@ export const MCP_PROJECT_TOOLS = [
         ...(input.trim_start !== undefined ? { trimStart: input.trim_start } : {}),
         ...(input.fade_in !== undefined ? { fadeIn: input.fade_in } : {}),
         ...(input.fade_out !== undefined ? { fadeOut: input.fade_out } : {}),
+        ...(input.words !== undefined ? { words: input.words } : {}),
       });
       if (!audio) throw new McpToolError("Réglages audio invalides.");
       await persistProject(requireValid(setProjectAudio(project, audio)), userId, project);
-      return JSON.stringify({ ok: true, audio, studio_url: studioUrl(projectId) });
+      const { words, ...summary } = audio;
+      return JSON.stringify({ ok: true, audio: { ...summary, word_count: words?.length ?? 0 }, studio_url: studioUrl(projectId) });
     },
   },
   {
