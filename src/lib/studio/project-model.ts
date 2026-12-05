@@ -697,6 +697,103 @@ export function appendElement(
 }
 
 /** Supprime un élément. */
+/**
+ * « Dégrouper » une animation sur mesure : un calque par partie, à la place de
+ * l'original (même code, même temps, même cadre). Chaque calque masque les autres
+ * parties, garde le placement de la sienne et devient déplaçable et minutable seul.
+ */
+export function ungroupCustomElement(project: StudioProject, elementId: string): { project: StudioProject; ids: string[] } {
+  let ids: string[] = [];
+  const scenes = project.scenes.map((scene) => {
+    const idx = scene.elements.findIndex((el) => el.id === elementId);
+    const el = scene.elements[idx];
+    const parts = el?.custom?.parts ?? [];
+    if (!el?.custom || el.custom.group || parts.length < 2) return scene;
+    const groupId = uid();
+    const copies: StudioElement[] = parts.map((part) => {
+      const placement: NonNullable<AnimationConfig["parts"]> = {};
+      for (const other of parts) {
+        placement[other.key] = other.key === part.key ? { ...(el.config.parts?.[part.key] ?? {}) } : { hidden: true };
+      }
+      return {
+        ...el,
+        id: uid(),
+        label: `${el.label} · ${part.label}`.slice(0, 60),
+        config: { ...el.config, parts: placement },
+        custom: { ...el.custom!, group: { id: groupId, part: part.key } },
+      };
+    });
+    ids = copies.map((c) => c.id);
+    return { ...scene, elements: [...scene.elements.slice(0, idx), ...copies, ...scene.elements.slice(idx + 1)] };
+  });
+  return { project: { ...project, scenes }, ids };
+}
+
+/**
+ * « Grouper » : réunit les calques d'un même groupe en une seule animation. Le
+ * déplacement / l'échelle / la rotation propres à chaque calque deviennent le
+ * placement de sa partie. `partCenters` (fraction du cadre, mesurée sur la scène)
+ * corrige le décalage quand les échelles diffèrent ; sans mesure, centre du cadre.
+ */
+export function regroupCustomElements(
+  project: StudioProject,
+  elementId: string,
+  partCenters: Record<string, { x: number; y: number }> = {}
+): { project: StudioProject; id: string | null } {
+  let resultId: string | null = null;
+  const scenes = project.scenes.map((scene) => {
+    const target = scene.elements.find((el) => el.id === elementId);
+    const groupId = target?.custom?.group?.id;
+    if (!target?.custom || !groupId) return scene;
+    const members = scene.elements.filter((el) => el.custom?.group?.id === groupId);
+    const base = members[0];
+    const g = base.scale;
+    const placement: NonNullable<AnimationConfig["parts"]> = {};
+    let fields: Record<string, string | number> = { ...(base.config.fields ?? {}) };
+    for (const m of members) {
+      const key = m.custom!.group!.part;
+      const own = m.config.parts?.[key] ?? {};
+      // Centre mesuré de la partie (fraction du cadre de son calque, placement compris) ;
+      // sans mesure : centre du cadre décalé de son propre placement.
+      const c = partCenters[m.id] ?? { x: 0.5 + (own.dx ?? 0), y: 0.5 + (own.dy ?? 0) };
+      const c0 = { x: c.x - (own.dx ?? 0), y: c.y - (own.dy ?? 0) };
+      // Même centre sur la scène avant et après : base.x + (c0 - 0.5)·g + dx·g = m.x + (c - 0.5)·m.scale.
+      const dx = ((m.x - base.x) / 100 + (c.x - 0.5) * m.scale - (c0.x - 0.5) * g) / g;
+      const dy = ((m.y - base.y) / 100 + (c.y - 0.5) * m.scale - (c0.y - 0.5) * g) / g;
+      const s = ((own.s ?? 1) * m.scale) / g;
+      const r = (own.r ?? 0) + ((m.rotation ?? 0) - (base.rotation ?? 0));
+      placement[key] = {
+        ...(Math.abs(dx) > 1e-4 ? { dx } : {}),
+        ...(Math.abs(dy) > 1e-4 ? { dy } : {}),
+        ...(Math.abs(s - 1) > 1e-3 ? { s } : {}),
+        ...(Math.abs(r) > 0.05 ? { r } : {}),
+        ...(own.hidden ? { hidden: true } : {}),
+      };
+      // Réglages de la partie : valeur choisie sur son propre calque.
+      for (const f of m.custom!.fields) if (f.part === key && m.config.fields?.[f.key] !== undefined) fields = { ...fields, [f.key]: m.config.fields[f.key] };
+    }
+    const start = Math.min(...members.map((m) => m.start));
+    const end = Math.max(...members.map((m) => m.start + m.duration));
+    const { group: _group, ...custom } = base.custom!;
+    void _group;
+    const merged: StudioElement = {
+      ...base,
+      id: uid(),
+      label: base.label.split(" · ")[0] || base.label,
+      start,
+      duration: roundToFrame(end - start),
+      config: { ...base.config, fields, parts: placement },
+      custom,
+    };
+    resultId = merged.id;
+    const first = scene.elements.findIndex((el) => el.custom?.group?.id === groupId);
+    const rest = scene.elements.filter((el) => el.custom?.group?.id !== groupId);
+    rest.splice(first, 0, merged);
+    return { ...scene, elements: rest };
+  });
+  return { project: { ...project, scenes }, id: resultId };
+}
+
 export function removeElement(project: StudioProject, sceneId: string, elementId: string): StudioProject {
   return {
     ...project,

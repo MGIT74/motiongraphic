@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Check, Eye, EyeOff, GripVertical, Sparkles, X, Move, MousePointerClick as MousePointerClickIcon, Palette, Timer, Trash2, Type } from "lucide-react";
+import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Check, Eye, EyeOff, GripVertical, Group, Sparkles, Ungroup, X, Move, MousePointerClick as MousePointerClickIcon, Palette, Timer, Trash2, Type } from "lucide-react";
 import { requestAlign, type AlignEdge } from "@/components/studio/align-events";
 import LetterColors, { supportsLetterColors } from "@/components/studio/LetterColors";
 import { remapCharColors } from "@/lib/animations/char-colors";
@@ -36,6 +36,8 @@ export default function StudioRightPanel({
   letterRange = null,
   selectedPart = null,
   onSelectPart,
+  onUngroup,
+  onRegroup,
   variant = "sidebar",
 }: {
   project: StudioProject;
@@ -52,6 +54,9 @@ export default function StudioRightPanel({
   /** Partie sélectionnée d'une animation sur mesure. */
   selectedPart?: string | null;
   onSelectPart?: (part: string | null) => void;
+  /** Animation sur mesure : un calque par élément / réunir les calques du groupe. */
+  onUngroup?: (elementId: string) => void;
+  onRegroup?: (elementId: string) => void;
   onChangeTemplate: (elementId: string, newTemplateKey: string) => void;
   onPatchElement: (elementId: string, patch: Partial<StudioElement>) => void;
   onDeleteElement: (elementId: string) => void;
@@ -77,7 +82,7 @@ export default function StudioRightPanel({
         </div>
       ) : (
         <>
-          <ElementProperties selection={selection} onPatchElement={onPatchElement} onDeleteElement={onDeleteElement} onMoveLayer={onMoveLayer} fxOpen={fxOpen} onToggleFx={onToggleFx} onSelectElement={onSelectElement} letterRange={letterRange} selectedPart={selectedPart} onSelectPart={onSelectPart} />
+          <ElementProperties selection={selection} onPatchElement={onPatchElement} onDeleteElement={onDeleteElement} onMoveLayer={onMoveLayer} fxOpen={fxOpen} onToggleFx={onToggleFx} onSelectElement={onSelectElement} letterRange={letterRange} selectedPart={selectedPart} onSelectPart={onSelectPart} onUngroup={onUngroup} onRegroup={onRegroup} />
           {variant === "sheet" && fxOpen && selection.element.kind !== "media" ? (
             <CompatibleStyles
               element={selection.element}
@@ -108,10 +113,14 @@ function ElementProperties({
   letterRange,
   selectedPart,
   onSelectPart,
+  onUngroup,
+  onRegroup,
 }: {
   letterRange: [number, number] | null;
   selectedPart?: string | null;
   onSelectPart?: (part: string | null) => void;
+  onUngroup?: (elementId: string) => void;
+  onRegroup?: (elementId: string) => void;
   onSelectElement?: (elementId: string) => void;
   fxOpen: boolean;
   onToggleFx?: () => void;
@@ -202,6 +211,8 @@ function ElementProperties({
                 element={element}
                 selectedPart={selectedPart ?? null}
                 onSelectPart={onSelectPart}
+                onUngroup={onUngroup}
+                onRegroup={onRegroup}
                 patchConfig={patchConfig}
                 labelCls={labelCls}
                 inputCls={inputCls}
@@ -507,6 +518,8 @@ function CustomAnimationSettings({
   element,
   selectedPart,
   onSelectPart,
+  onUngroup,
+  onRegroup,
   patchConfig,
   labelCls,
   inputCls,
@@ -514,6 +527,8 @@ function CustomAnimationSettings({
   element: StudioElement;
   selectedPart: string | null;
   onSelectPart?: (part: string | null) => void;
+  onUngroup?: (elementId: string) => void;
+  onRegroup?: (elementId: string) => void;
   patchConfig: (p: Partial<StudioElement["config"]>) => void;
   labelCls: string;
   inputCls: string;
@@ -521,10 +536,16 @@ function CustomAnimationSettings({
   const custom = element.custom;
   const config = element.config;
   if (!custom) return null;
-  const parts = custom.parts ?? [];
+  const grouped = custom.group ?? null;
+  const parts = grouped ? [] : (custom.parts ?? []);
   const part = parts.find((p) => p.key === selectedPart) ?? null;
   // Partie choisie : ses réglages ; sinon les réglages généraux (sans partie) puis ceux de chaque partie.
-  const fields = part ? custom.fields.filter((f) => f.part === part.key) : custom.fields;
+  // Calque dégroupé : uniquement les réglages de sa partie (et les réglages généraux).
+  const fields = grouped
+    ? custom.fields.filter((f) => !f.part || f.part === grouped.part)
+    : part
+      ? custom.fields.filter((f) => f.part === part.key)
+      : custom.fields;
   const o = part ? (config.parts?.[part.key] ?? {}) : {};
   const setPart = (next: Record<string, unknown>) => {
     if (!part) return;
@@ -566,8 +587,30 @@ function CustomAnimationSettings({
     );
   };
 
+  const groupButton =
+    grouped && onRegroup ? (
+      <button
+        type="button"
+        onClick={() => onRegroup(element.id)}
+        className="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-accent/50 bg-accent/10 text-[11px] font-semibold text-ink hover:bg-accent/20"
+        title="Réunir tous les calques de ce groupe en une seule animation"
+      >
+        <Group className="h-3.5 w-3.5" aria-hidden="true" /> Grouper
+      </button>
+    ) : !grouped && (custom.parts?.length ?? 0) >= 2 && onUngroup ? (
+      <button
+        type="button"
+        onClick={() => onUngroup(element.id)}
+        className="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-line text-[11px] font-semibold text-ink hover:border-accent/50"
+        title="Un calque par élément : chacun se déplace et se minute seul, sur sa propre ligne de la timeline"
+      >
+        <Ungroup className="h-3.5 w-3.5" aria-hidden="true" /> Dégrouper
+      </button>
+    ) : null;
+
   return (
     <div className="flex flex-col gap-2.5 rounded-xl border border-accent/30 bg-accent/5 p-2.5">
+      {groupButton}
       {parts.length > 0 ? (
         <div>
           <p className={labelCls}>Éléments · cliquez sur la scène ou ici</p>
