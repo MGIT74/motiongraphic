@@ -25,7 +25,7 @@ const { PNG } = require("pngjs");
 /** Navigateur : Chrome système si dispo, sinon Chromium Playwright. */
 async function launchBrowser(opts = {}) {
   try { return await chromium.launch({ channel: "chrome", headless: true, ...opts }); }
-  catch { return await chromium.launch({ headless: true, ...opts }); }
+  catch { return await chromium.launch({ headless: true, ...(process.env.PW_EXEC ? { executablePath: process.env.PW_EXEC } : {}), ...opts }); }
 }
 
 const BASE = process.env.BASE_URL || "http://localhost:3001";

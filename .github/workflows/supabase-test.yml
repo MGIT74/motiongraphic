@@ -40,6 +40,10 @@ jobs:
           mkdir -p .supabase-ci
           cd .supabase-ci
           supabase init --force
+          # Port de la boîte mail de capture déplacé : 54324 est parfois déjà pris sur le runner.
+          CONF=$(find "$GITHUB_WORKSPACE" -path "*/node_modules" -prune -o -name config.toml -print | head -1); echo "config : $CONF"
+          if [ -n "$CONF" ]; then sed -i -E '/^\[(inbucket|mailpit)\]/,/^\[/ s/^port = 54324/port = 54334/' "$CONF"; fi
+          grep -n "5433[0-9]\|54324" "$CONF" || true
           supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
 
       - name: Appliquer les migrations (0001 -> dernière)
@@ -51,10 +55,10 @@ jobs:
           done
 
       # Idempotence : les migrations ajoutées après 0010 doivent pouvoir être rejouées sans erreur ni effet.
-      - name: Rejouer 0011, 0014, 0015 (idempotence)
+      - name: Rejouer 0011, 0014, 0015, 0016 (idempotence)
         run: |
           for i in 1 2; do
-            for f in supabase/migrations/0011_*.sql supabase/migrations/0014_*.sql supabase/migrations/0015_*.sql; do
+            for f in supabase/migrations/0011_*.sql supabase/migrations/0014_*.sql supabase/migrations/0015_*.sql supabase/migrations/0016_*.sql; do
               psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f "$f"
             done
           done

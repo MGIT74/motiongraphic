@@ -8,7 +8,7 @@ const { chromium } = require("playwright");
 /** Navigateur : Chrome système si dispo, sinon Chromium Playwright. */
 async function launchBrowser(opts = {}) {
   try { return await chromium.launch({ channel: "chrome", headless: true, ...opts }); }
-  catch { return await chromium.launch({ headless: true, ...opts }); }
+  catch { return await chromium.launch({ headless: true, ...(process.env.PW_EXEC ? { executablePath: process.env.PW_EXEC } : {}), ...opts }); }
 }
 const BASE = process.env.BASE_URL || "http://localhost:3000";
 (async () => {
@@ -49,22 +49,32 @@ const val2 = await val(); ok(Math.abs(val2-6) < 0.1, `Le clic n'a pas déplacé 
 await p.mouse.click(box.x + 1*72, box.y + 10); await p.waitForTimeout(300);
 const el1 = p.locator('[role="button"][aria-label^="Élément Titre"]'); await el1.click({ position: { x: 30, y: 20 } }); await p.waitForTimeout(800);
 const right = p.locator("aside").last();
-const styleBtns = right.locator("button:has-text('CTA Hero')");
+// Styles compatibles : tiroir fx ouvert depuis le panneau de droite.
+await right.locator('[aria-label="Styles et animations (fx)"]').click(); await p.waitForTimeout(600);
+const drawer = p.locator('section:has-text("Styles ·")').first();
+const styleBtns = drawer.locator("button:has-text('CTA Hero')");
 ok(await styleBtns.count() === 1, "Style « CTA Hero » présent une fois");
-const checks = await right.locator("button[disabled]:has(svg)").count(); ok(checks === 1, `Un seul style marqué « actuel » (${checks})`);
+const checks = await drawer.locator("button[disabled]").count(); ok(checks === 1, `Un seul style marqué « actuel » (${checks})`);
+const header = async () => (await right.innerText()).split("\n").slice(0, 3).join(" ");
+const before1 = await header();
 await styleBtns.first().click(); await p.waitForTimeout(600);
-const sub = await right.innerText();
-ok(!sub.split("\n").slice(0,3).join(" ").includes("kinetic-type-01") , "Après choix, l'élément utilise la clé du template custom : " + sub.split("\n").slice(0,2).join(" / "));
+const after1 = await header();
+ok(after1 !== before1 && /CTA Hero/i.test(after1), "Après choix, l'élément utilise le template custom : " + after1);
 const cb = await p.locator('[aria-label^="Aperçu"]').boundingBox();
 await p.screenshot({ path: (process.env.SHOTS_DIR || "/tmp") + "/apres-cta-hero.png" });
 ok(!(await p.locator('[aria-label^="Aperçu"]').innerText()).includes("Aucun élément"), "L'aperçu affiche toujours l'animation");
 await p.locator('button[aria-label="Annuler (Cmd+Z)"]').click(); await p.waitForTimeout(400);
-ok((await right.innerText()).includes("kinetic-type-01"), "Annuler revient au Kinetic Typography");
-// suppression d'un élément NON sélectionné (scène 2) via poubelle
+ok((await header()) === before1, "Annuler revient au style d'origine");
+// Bouton fx d'un bloc de timeline : ouvre puis referme le tiroir
+const fxBlock = el2.locator('[title="Styles et animations (fx)"]');
 await p.mouse.click(box.x + 6*72, box.y + 10); await p.waitForTimeout(300);
-await p.mouse.click(cb.x + 5, cb.y + 5); await p.waitForTimeout(200); // désélection
-const trash = el2.locator('[title="Supprimer l\'élément"]'); await el2.hover(); await trash.click(); await p.waitForTimeout(400);
-ok(await el2.count() === 0, "Poubelle supprime l'élément de la scène 2 (non sélectionné)");
+await el2.hover(); await fxBlock.click(); await p.waitForTimeout(500);
+ok(await p.locator('section:has-text("Styles ·")').count() >= 1, "fx d'un bloc de timeline : styles affichés");
+// suppression de l'élément sélectionné au clavier, puis Annuler
+await p.mouse.click(cb.x + 5, cb.y + 5); await p.waitForTimeout(200);
+await el2.click({ position: { x: 30, y: 20 } }); await p.waitForTimeout(300);
+await p.keyboard.press("Delete"); await p.waitForTimeout(400);
+ok(await el2.count() === 0, "Suppr supprime l'élément sélectionné (scène 2)");
 await p.locator('button[aria-label="Annuler (Cmd+Z)"]').click(); await p.waitForTimeout(300);
 ok(await el2.count() === 1, "Annuler restaure l'élément supprimé");
 // poignée de redimensionnement : double clic ne supprime plus
