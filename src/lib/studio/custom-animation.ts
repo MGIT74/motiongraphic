@@ -34,6 +34,9 @@ export interface CustomField {
 export interface CustomPart {
   key: string;
   label: string;
+  /** Repères (secondes du contrat) : apparition et sortie de l'élément. */
+  in?: number;
+  out?: number;
 }
 
 /** Réglage de placement d'une partie (relatif au cadre du calque). */
@@ -59,7 +62,9 @@ export interface CustomAnimation {
    * sont masquées) et se déplace comme un calque normal. Les calques d'un même
    * `id` peuvent être regroupés.
    */
-  group?: { id: string; part: string };
+  group?: { id: string; part: string; linked?: boolean };
+  /** Instant du contrat (s) au début du calque : calque « coupé » au début, comme une vidéo. */
+  offset?: number;
 }
 
 const KEY_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/;
@@ -97,7 +102,14 @@ export function sanitizeParts(input: unknown): CustomPart[] {
     const p = raw as Record<string, unknown>;
     if (typeof p.key !== "string" || !KEY_RE.test(p.key) || seen.has(p.key)) continue;
     seen.add(p.key);
-    out.push({ key: p.key, label: typeof p.label === "string" && p.label.trim() ? p.label.trim().slice(0, 60) : p.key });
+    const cue = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 600 ? Math.round(v * 1000) / 1000 : undefined);
+    const tIn = cue(p.in), tOut = cue(p.out);
+    out.push({
+      key: p.key,
+      label: typeof p.label === "string" && p.label.trim() ? p.label.trim().slice(0, 60) : p.key,
+      ...(tIn !== undefined ? { in: tIn } : {}),
+      ...(tOut !== undefined && (tIn === undefined || tOut > tIn) ? { out: tOut } : {}),
+    });
   }
   return out;
 }
@@ -145,6 +157,28 @@ export function inferParts(code: string, fields: CustomField[] = []): CustomPart
   return keys.map((key) => ({ key, label: PART_LABELS[key] ?? key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, " ") }));
 }
 
+/**
+ * Parties déclarées dans le contrat lui-même :
+ * `window.__MGS_TIMELINE__ = { duration, parts: [{ key: "title", label: "Titre", in: 0.9, out: 3.4 }], renderAt… }`.
+ * Lecture textuelle (le serveur n'exécute jamais le code).
+ */
+export function contractParts(code: string): CustomPart[] {
+  const block = /\bparts\s*:\s*\[([\s\S]{0,4000}?)\]/.exec(code)?.[1];
+  if (!block) return [];
+  const raw: Record<string, unknown>[] = [];
+  for (const obj of block.match(/\{[^{}]*\}/g) ?? []) {
+    const key = /["']?\bkey["']?\s*:\s*["']([a-zA-Z][a-zA-Z0-9_]{0,31})["']/.exec(obj)?.[1];
+    if (!key) continue;
+    const label = /["']?\blabel["']?\s*:\s*["']([^"'\n]{1,60})["']/.exec(obj)?.[1];
+    const num = (name: string) => {
+      const m = new RegExp(`(?:^|[\\s,{])["']?${name}["']?\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)`).exec(obj);
+      return m ? Number(m[1]) : undefined;
+    };
+    raw.push({ key, label: label ?? PART_LABELS[key] ?? key, in: num("in"), out: num("out") });
+  }
+  return sanitizeParts(raw);
+}
+
 /** Problèmes bloquants du code (sécurité + contrat déterministe) ; vide = accepté. */
 export function customCodeProblems(code: string): string[] {
   if (code.length > CUSTOM_CODE_MAX) return [`Code trop long (${CUSTOM_CODE_MAX} caractères maximum).`];
@@ -172,14 +206,22 @@ export function sanitizeCustomAnimation(input: unknown): CustomAnimation | null 
   if (typeof c.code !== "string" || customCodeProblems(c.code).length > 0) return null;
   const times = contractTimes(c.code);
   const fields = sanitizeFields(c.fields);
+  // Parties : déclarées à l'appel, sinon dans le contrat (parts: [...]), sinon déduites des data-part.
+  // Les repères du contrat complètent des parties déclarées sans repères.
+  const fromContract = contractParts(c.code);
   const declared = sanitizeParts(c.parts);
-  const parts = declared.length ? declared : inferParts(c.code, fields);
-  const g = c.group as { id?: unknown; part?: unknown } | undefined;
+  const parts = (declared.length ? declared : fromContract.length ? fromContract : inferParts(c.code, fields)).map((p) => {
+    if (p.in !== undefined) return p;
+    const cue = fromContract.find((q) => q.key === p.key);
+    return cue ? { ...p, ...(cue.in !== undefined ? { in: cue.in } : {}), ...(cue.out !== undefined ? { out: cue.out } : {}) } : p;
+  });
+  const g = c.group as { id?: unknown; part?: unknown; linked?: unknown } | undefined;
   const group =
     g && typeof g.id === "string" && /^[a-zA-Z0-9-]{1,48}$/.test(g.id) && typeof g.part === "string" && parts.some((p) => p.key === g.part)
-      ? { id: g.id, part: g.part }
+      ? { id: g.id, part: g.part, ...(g.linked === true ? { linked: true } : {}) }
       : undefined;
-  return { code: c.code, ...times, fields, ...(parts.length ? { parts } : {}), ...(group ? { group } : {}) };
+  const offset = typeof c.offset === "number" && Number.isFinite(c.offset) && c.offset > 0 ? Math.min(600, Math.round(c.offset * 1000) / 1000) : 0;
+  return { code: c.code, ...times, fields, ...(parts.length ? { parts } : {}), ...(group ? { group } : {}), ...(offset ? { offset } : {}) };
 }
 
 /** Valeurs des réglages : uniquement les clés déclarées, texte ≤ 300 caractères ou nombre. */

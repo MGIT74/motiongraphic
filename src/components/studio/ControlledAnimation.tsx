@@ -154,10 +154,11 @@ export default function ControlledAnimation({
              * les acks sont immédiats et la CSP reste réelle (via <meta>). */
             code={(sandboxCode ?? "") + ""}
             params={config as import("@/components/studio/sandbox-frame").SandboxParams}
-            time={timelineTimeFor(localTime, {
+            /* Calque coupé au début (dégroupé au repère) : on décale le temps du contrat. */
+            time={timelineTimeFor(localTime + (custom?.offset ?? 0), {
               total,
               outAt: sandboxMeta?.sandboxContract?.outAt,
-              elementDuration: elementDuration ?? config.duration,
+              elementDuration: (elementDuration ?? config.duration) + (custom?.offset ?? 0),
               timing,
               speed: 1,
             })}

@@ -16,6 +16,13 @@ const DRAG_THRESHOLD_PX = 3;
 
 type DragMode = "move" | "trim-start" | "trim-end";
 
+/** Couleur stable d'un groupe de calques. */
+function groupColor(id: string): string {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return `hsl(${h % 360} 85% 60%)`;
+}
+
 interface DragState {
   elementId: string;
   mode: DragMode;
@@ -425,6 +432,41 @@ export default function StudioTimeline({
           {zIndex}
         </span>
         <span className={`truncate ${isMedia ? "px-1.5" : "pl-1.5 pr-2"}`}>{element.label}</span>
+        {/* Groupe de calques : barre de couleur (pleine si liés) */}
+        {element.custom?.group ? (
+          <span
+            className="pointer-events-none absolute inset-x-0 top-0 h-[3px]"
+            style={{ backgroundColor: groupColor(element.custom.group.id), opacity: element.custom.group.linked ? 1 : 0.4 }}
+            aria-hidden="true"
+          />
+        ) : null}
+        {/* Repères d'apparition / de sortie déclarés par l'animation */}
+        {element.custom?.parts?.length
+          ? (() => {
+              const offset = Math.max(0, (element.custom.offset ?? 0) + (active?.mode === "trim-start" ? start - element.start : 0));
+              const own = element.custom.group?.part;
+              const cues: { t: number; label: string; kind: "in" | "out" }[] = [];
+              for (const p of element.custom.parts) {
+                if (own && p.key !== own) continue;
+                if (p.in !== undefined) cues.push({ t: p.in - offset, label: `${p.label} — entrée`, kind: "in" });
+                if (p.out !== undefined) cues.push({ t: p.out - offset, label: `${p.label} — sortie`, kind: "out" });
+              }
+              return cues
+                .filter((c) => c.t > 0.02 && c.t < dur - 0.02)
+                .map((c, i) => (
+                  <span
+                    key={i}
+                    className="absolute bottom-0 top-0 z-[5] w-[7px] -translate-x-1/2 cursor-help"
+                    style={{ left: c.t * pxPerSec }}
+                    title={`${c.label} à ${fmt(element.start + c.t)} s`}
+                    data-cue={c.kind}
+                  >
+                    <span className={`absolute inset-y-0 left-[3px] w-px ${c.kind === "in" ? "bg-amber-300/80" : "bg-white/40"}`} />
+                    <span className={`absolute left-[1px] top-0 h-[5px] w-[5px] rotate-45 ${c.kind === "in" ? "bg-amber-300" : "bg-white/60"}`} />
+                  </span>
+                ));
+            })()
+          : null}
         {/* Partie au-delà de la fin de la scène : coupée à l'export */}
         {overflow > 0 ? (
           <span

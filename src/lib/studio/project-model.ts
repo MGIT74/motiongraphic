@@ -710,7 +710,12 @@ export function ungroupCustomElement(project: StudioProject, elementId: string):
     const parts = el?.custom?.parts ?? [];
     if (!el?.custom || el.custom.group || parts.length < 2) return scene;
     const groupId = uid();
+    const baseOffset = el.custom.offset ?? 0;
     const copies: StudioElement[] = parts.map((part) => {
+      // Repère d'apparition : le calque commence à l'entrée de sa partie (coupé au début, comme une vidéo).
+      let shift = part.in !== undefined && part.in > baseOffset ? part.in - baseOffset : 0;
+      if (el.duration - shift < 0.3) shift = Math.max(0, el.duration - 0.3);
+      shift = roundToFrame(shift);
       const placement: NonNullable<AnimationConfig["parts"]> = {};
       for (const other of parts) {
         placement[other.key] = other.key === part.key ? { ...(el.config.parts?.[part.key] ?? {}) } : { hidden: true };
@@ -719,14 +724,45 @@ export function ungroupCustomElement(project: StudioProject, elementId: string):
         ...el,
         id: uid(),
         label: `${el.label} · ${part.label}`.slice(0, 60),
+        start: roundToFrame(el.start + shift),
+        duration: roundToFrame(el.duration - shift),
         config: { ...el.config, parts: placement },
-        custom: { ...el.custom!, group: { id: groupId, part: part.key } },
+        custom: { ...el.custom!, group: { id: groupId, part: part.key }, ...(baseOffset + shift > 0 ? { offset: roundToFrame(baseOffset + shift) } : {}) },
       };
     });
     ids = copies.map((c) => c.id);
     return { ...scene, elements: [...scene.elements.slice(0, idx), ...copies, ...scene.elements.slice(idx + 1)] };
   });
   return { project: { ...project, scenes }, ids };
+}
+
+/** Lie (ou délie) les calques d'un groupe : liés, ils se déplacent ensemble, chacun garde son minutage. */
+export function setGroupLinked(project: StudioProject, elementId: string, linked: boolean): StudioProject {
+  const groupId = findElement(project, elementId)?.element.custom?.group?.id;
+  if (!groupId) return project;
+  return {
+    ...project,
+    updatedAt: new Date().toISOString(),
+    scenes: project.scenes.map((scene) => ({
+      ...scene,
+      elements: scene.elements.map((el) => {
+        const g = el.custom?.group;
+        if (!g || g.id !== groupId) return el;
+        const { linked: _l, ...rest } = g;
+        void _l;
+        return { ...el, custom: { ...el.custom!, group: linked ? { ...rest, linked: true } : rest } };
+      }),
+    })),
+  };
+}
+
+/** Les autres calques liés au même groupe que `elementId` (même scène). */
+export function linkedSiblings(project: StudioProject, elementId: string): StudioElement[] {
+  const found = findElement(project, elementId);
+  const g = found?.element.custom?.group;
+  if (!found || !g?.linked) return [];
+  const scene = project.scenes.find((s) => s.id === found.sceneId);
+  return (scene?.elements ?? []).filter((el) => el.id !== elementId && el.custom?.group?.id === g.id && el.custom.group.linked);
 }
 
 /**
@@ -772,10 +808,12 @@ export function regroupCustomElements(
       // Réglages de la partie : valeur choisie sur son propre calque.
       for (const f of m.custom!.fields) if (f.part === key && m.config.fields?.[f.key] !== undefined) fields = { ...fields, [f.key]: m.config.fields[f.key] };
     }
-    const start = Math.min(...members.map((m) => m.start));
+    // Les calques coupés au début (offset) repartent de l'origine de l'animation.
+    const start = roundToFrame(Math.max(0, Math.min(...members.map((m) => m.start - (m.custom?.offset ?? 0)))));
     const end = Math.max(...members.map((m) => m.start + m.duration));
-    const { group: _group, ...custom } = base.custom!;
+    const { group: _group, offset: _offset, ...custom } = base.custom!;
     void _group;
+    void _offset;
     const merged: StudioElement = {
       ...base,
       id: uid(),

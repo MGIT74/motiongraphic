@@ -26,6 +26,8 @@ import {
   removeElement,
   regroupCustomElements,
   ungroupCustomElement,
+  setGroupLinked,
+  linkedSiblings,
   replaceElementTemplate,
   roundToFrame,
   sceneIndexAtTime,
@@ -454,7 +456,15 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
   const patchElement = (elementId: string, patch: Partial<StudioElement>) => {
     const located = selection;
     if (!located || located.element.id !== elementId) return;
-    const next = updateElement(project, located.scene.id, elementId, (el) => ({ ...el, ...patch }));
+    let next = updateElement(project, located.scene.id, elementId, (el) => ({ ...el, ...patch }));
+    // Calques liés : un déplacement emmène tout le groupe (un seul pas d'historique).
+    const dx = patch.x !== undefined ? patch.x - located.element.x : 0;
+    const dy = patch.y !== undefined ? patch.y - located.element.y : 0;
+    if (dx || dy) {
+      for (const sib of linkedSiblings(project, elementId)) {
+        next = updateElement(next, located.scene.id, sib.id, (el) => ({ ...el, x: el.x + dx, y: el.y + dy }));
+      }
+    }
     commit(next, "update-element", `patch:${elementId}:${Object.keys(patch).join(",")}`);
   };
 
@@ -465,6 +475,7 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
     commit(next, "ungroup");
     setSelectedElementId(ids[0]);
   };
+  const linkGroup = (elementId: string, linked: boolean) => commit(setGroupLinked(project, elementId, linked), linked ? "link-group" : "unlink-group");
   const regroupElement = (elementId: string) => {
     // Centre mesuré de chaque partie sur la scène (fraction du cadre de son calque).
     const located = computeSelection(project, elementId);
@@ -646,6 +657,7 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
       onDeleteElement={deleteElement}
       onUngroup={ungroupElement}
       onRegroup={regroupElement}
+      onLinkGroup={linkGroup}
       onMoveLayer={moveLayer}
       fxOpen={fxOpen}
       selectedPart={selectedPart}
@@ -698,9 +710,29 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
       selectedElementId={selectedElementId}
       onSelectElement={selectElement}
       onSeek={seek}
-      onChangeTiming={(sceneId, elementId, timing, gesture) =>
-        commit(updateElement(project, sceneId, elementId, (el) => ({ ...el, ...timing })), "timing-element", `timing:${elementId}:${gesture}`)
-      }
+      onChangeTiming={(sceneId, elementId, timing, gesture) => {
+        const current = project.scenes.find((sc) => sc.id === sceneId)?.elements.find((el) => el.id === elementId);
+        if (!current) return;
+        const delta = timing.start - current.start;
+        const moved = Math.abs(timing.duration - current.duration) < 1e-6;
+        let next = updateElement(project, sceneId, elementId, (el) => {
+          // Rogner le début d'une animation sur mesure = couper le début (comme une vidéo).
+          if (el.custom && !moved && delta) {
+            const offset = Math.max(0, roundToFrame((el.custom.offset ?? 0) + delta));
+            const { offset: _o, ...rest } = el.custom;
+            void _o;
+            return { ...el, ...timing, custom: offset > 0 ? { ...rest, offset } : rest };
+          }
+          return { ...el, ...timing };
+        });
+        // Calques liés : un glissement déplace tout le groupe dans le temps.
+        if (moved && delta) {
+          for (const sib of linkedSiblings(project, elementId)) {
+            next = updateElement(next, sceneId, sib.id, (el) => ({ ...el, start: Math.max(0, roundToFrame(el.start + delta)) }));
+          }
+        }
+        commit(next, "timing-element", `timing:${elementId}:${gesture}`);
+      }}
       onDeleteElement={deleteElement}
       onToggleHidden={(ids, hidden) => {
         // Une ligne de la timeline peut couvrir plusieurs scènes : chaque élément retrouve la sienne.
