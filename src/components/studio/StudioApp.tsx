@@ -24,6 +24,8 @@ import {
   makeElement,
   makeScene,
   removeElement,
+  regroupCustomElements,
+  ungroupCustomElement,
   replaceElementTemplate,
   roundToFrame,
   sceneIndexAtTime,
@@ -456,6 +458,32 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
     commit(next, "update-element", `patch:${elementId}:${Object.keys(patch).join(",")}`);
   };
 
+  /* Grouper / dégrouper une animation sur mesure (un calque par élément). */
+  const ungroupElement = (elementId: string) => {
+    const { project: next, ids } = ungroupCustomElement(project, elementId);
+    if (!ids.length) return;
+    commit(next, "ungroup");
+    setSelectedElementId(ids[0]);
+  };
+  const regroupElement = (elementId: string) => {
+    // Centre mesuré de chaque partie sur la scène (fraction du cadre de son calque).
+    const located = computeSelection(project, elementId);
+    const groupId = located?.element.custom?.group?.id;
+    if (!located || !groupId) return;
+    const centers: Record<string, { x: number; y: number }> = {};
+    for (const el of located.scene.elements) {
+      const part = el.custom?.group?.id === groupId ? el.custom.group.part : null;
+      if (!part) continue;
+      const attr = document.querySelector(`[data-element-layer="${el.id}"] iframe[data-parts]`)?.getAttribute("data-parts") ?? "";
+      const row = attr.split(";").map((r) => r.split(",")).find((c) => c[0] === part);
+      if (row && row.length === 5) centers[el.id] = { x: (Number(row[1]) + Number(row[3])) / 2, y: (Number(row[2]) + Number(row[4])) / 2 };
+    }
+    const { project: next, id } = regroupCustomElements(project, elementId, centers);
+    if (!id) return;
+    commit(next, "regroup");
+    setSelectedElementId(id);
+  };
+
   const deleteElement = (elementId: string) => {
     // Retrouve la scène de l'élément par son ID (il n'est pas forcément sélectionné).
     const located = computeSelection(project, elementId);
@@ -616,6 +644,8 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
       onChangeTemplate={changeElementTemplate}
       onPatchElement={patchElement}
       onDeleteElement={deleteElement}
+      onUngroup={ungroupElement}
+      onRegroup={regroupElement}
       onMoveLayer={moveLayer}
       fxOpen={fxOpen}
       selectedPart={selectedPart}

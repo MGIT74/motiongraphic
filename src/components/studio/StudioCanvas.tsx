@@ -137,7 +137,7 @@ export default function StudioCanvas({
     }
     const layer = findLayer(selected.id);
     setMeasured(layer ? { box: measureContentBox(layer, stage), scale: selected.scale, x: selected.x, y: selected.y, W: stage.clientWidth, H: stage.clientHeight, fs: selected.config.fontSize ?? 1 } : null);
-    setPartBoxes(layer && selected.custom?.parts?.length ? measurePartBoxes(layer, stage) : []);
+    setPartBoxes(layer && selected.custom?.parts?.length && !selected.custom.group ? measurePartBoxes(layer, stage) : []);
   }, [selected, time, playing, project, findLayer, resizeTick, dragging]);
 
   // « Aligner sur la page » (panneau droit) : on décale le calque pour que la boîte
@@ -287,7 +287,7 @@ export default function StudioCanvas({
     }
     const handle = (e.target as HTMLElement).dataset.handle;
     // Parties d'une animation sur mesure : poignée de taille, puis clic sur une partie.
-    if (selected?.custom?.parts?.length && onSelectPart && !playing) {
+    if (selected?.custom?.parts?.length && !selected.custom.group && onSelectPart && !playing) {
       const W0 = stage.clientWidth;
       const H0 = stage.clientHeight;
       const xf = { x: selected.x, y: selected.y, scale: selected.scale, rotation: selected.rotation };
@@ -359,7 +359,7 @@ export default function StudioCanvas({
     }
     onSelectElement(picked.el.id);
     // Animation sur mesure : un clic sur une partie la sélectionne directement.
-    if (picked.el.custom?.parts?.length && onSelectPart && !playing) {
+    if (picked.el.custom?.parts?.length && !picked.el.custom.group && onSelectPart && !playing) {
       const layer = findLayer(picked.el.id);
       const boxes = layer ? measurePartBoxes(layer, stage) : [];
       const p = stageToLocal(q, { x: picked.el.x, y: picked.el.y, scale: picked.el.scale, rotation: picked.el.rotation }, W, H);

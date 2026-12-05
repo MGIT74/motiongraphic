@@ -54,6 +54,12 @@ export interface CustomAnimation {
   outAt?: number;
   fields: CustomField[];
   parts?: CustomPart[];
+  /**
+   * Calque issu d'un « Dégrouper » : il n'affiche que la partie `part` (les autres
+   * sont masquées) et se déplace comme un calque normal. Les calques d'un même
+   * `id` peuvent être regroupés.
+   */
+  group?: { id: string; part: string };
 }
 
 const KEY_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/;
@@ -168,7 +174,12 @@ export function sanitizeCustomAnimation(input: unknown): CustomAnimation | null 
   const fields = sanitizeFields(c.fields);
   const declared = sanitizeParts(c.parts);
   const parts = declared.length ? declared : inferParts(c.code, fields);
-  return { code: c.code, ...times, fields, ...(parts.length ? { parts } : {}) };
+  const g = c.group as { id?: unknown; part?: unknown } | undefined;
+  const group =
+    g && typeof g.id === "string" && /^[a-zA-Z0-9-]{1,48}$/.test(g.id) && typeof g.part === "string" && parts.some((p) => p.key === g.part)
+      ? { id: g.id, part: g.part }
+      : undefined;
+  return { code: c.code, ...times, fields, ...(parts.length ? { parts } : {}), ...(group ? { group } : {}) };
 }
 
 /** Valeurs des réglages : uniquement les clés déclarées, texte ≤ 300 caractères ou nombre. */

@@ -98,6 +98,8 @@ const PRELUDE_V2_SOURCE = `
         var el = nodes[i];
         var tag = String(el.tagName).toLowerCase();
         if (tag === "script" || tag === "style") continue;
+        // Partie masquée (dégroupée / masquée dans le Studio) : hors de la sélection.
+        if (el.closest && el.closest("[data-mgsi-hidden]")) continue;
         var counts = tag === "svg" || tag === "canvas" || tag === "video" || tag === "img";
         if (!counts) {
           for (var c = 0; c < el.childNodes.length; c++) {
