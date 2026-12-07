@@ -5,6 +5,20 @@ import { CircleAlert, Loader2, Pencil, Plus, Power, Trash2, Eye, LayoutDashboard
 import BrandMark from "@/components/brand/LogoMark";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 import AdminPresetsPanel from "./AdminPresetsPanel";
+import { AdminTemplateCard, AdminTemplateThumb } from "./AdminTemplateCard";
+import { COMPONENT_REGISTRY } from "@/lib/animations/registry";
+import { STUDIO_TEMPLATES } from "@/lib/studio/template-registry";
+
+/** Réglages d'aperçu d'un template du catalogue : ceux du composant, puis ceux du template. */
+function rowPreviewConfig(row: { component_key: string; default_config?: unknown }): AnimationConfig {
+  const base = COMPONENT_REGISTRY[row.component_key as ComponentKey]?.defaultConfig;
+  return { ...(base ?? {}), ...((row.default_config as Partial<AnimationConfig>) ?? {}) } as AnimationConfig;
+}
+/** Cadrage de l'aperçu (comme la bibliothèque du Studio : textes et logos agrandis). */
+function thumbZoom(key: string) {
+  const kind = STUDIO_TEMPLATES[key]?.elementKind;
+  return kind === "text" || kind === "logo" ? 1.9 : 1.2;
+}
 import TemplateLab from "@/components/admin/TemplateLab";
 import { ANIMATION_SELECT, type AnimationRowLike } from "@/lib/template-mappers";
 import { COMPONENT_KEYS } from "@/lib/animations/registry";
@@ -451,57 +465,47 @@ export default function AdminDashboard({ isAdmin }: { isAdmin: boolean }) {
             </button>
           </div>
 
-          <ul className="flex flex-col gap-3">
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {rows.map((row) => (
-              <li key={row.id} className="rounded-2xl border border-line bg-surface/60 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="truncate font-semibold text-ink">{row.title}</p>
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                          row.is_published ? "bg-emerald-500/10 text-emerald-300" : "bg-amber-500/10 text-amber-300"
-                        }`}
-                      >
-                        {row.is_published ? "Publié" : "Brouillon"}
-                      </span>
-                      {row.is_featured ? (
-                        <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[11px] text-accent">À la une</span>
-                      ) : null}
-                    </div>
-                    <p className="mt-1 truncate font-mono text-xs text-muted">
-                      /templates/{row.slug} · composant: {row.component_key}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
+              <AdminTemplateCard
+                key={row.id}
+                dataId={row.slug}
+                title={row.title}
+                description={row.description ?? undefined}
+                meta={`/templates/${row.slug} · ${row.component_key}`}
+                thumb={(playing) => <AdminTemplateThumb templateKey={row.component_key} config={rowPreviewConfig(row)} playing={playing} zoom={thumbZoom(row.component_key)} />}
+                badges={
+                  <>
+                    <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${row.is_published ? "bg-emerald-500/10 text-emerald-300" : "bg-amber-500/10 text-amber-300"}`}>
+                      {row.is_published ? "Publié" : "Brouillon"}
+                    </span>
+                    {row.is_featured ? <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[11px] text-accent">À la une</span> : null}
+                  </>
+                }
+                actions={
+                  <>
                     <a href={`/admin/preview/${row.id}`} target="_blank" rel="noopener noreferrer"
                       className="inline-flex h-9 items-center gap-2 rounded-full border border-line px-3 text-xs font-medium text-ink hover:border-accent/50"
                       title="Aperçu privé administrateur, y compris pour les brouillons">
                       <Eye className="h-3.5 w-3.5" /> Aperçu
                     </a>
-                    <button
-                      type="button"
-                      onClick={() => togglePublish(row)}
-                      className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-line px-3 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-ink"
-                    >
+                    <button type="button" onClick={() => togglePublish(row)}
+                      className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-line px-3 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-ink">
                       <Power className="h-3.5 w-3.5" aria-hidden="true" />
                       {row.is_published ? "Dépublier" : "Publier"}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditor(editorFromRow(row))}
-                      className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-line px-3 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-ink"
-                    >
+                    <button type="button" onClick={() => setEditor(editorFromRow(row))}
+                      className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-line px-3 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-ink">
                       <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Modifier
                     </button>
                     <button type="button" onClick={() => void deleteTemplate(row)}
-                      className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-line px-3 text-xs font-medium text-muted transition-colors hover:border-red-500/50 hover:text-red-400"
-                      aria-label={`Supprimer le template ${row.title}`}>
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> Supprimer
+                      className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-line text-muted transition-colors hover:border-red-500/50 hover:text-red-400"
+                      aria-label={`Supprimer le template ${row.title}`} title="Supprimer">
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
-                  </div>
-                </div>
-              </li>
+                  </>
+                }
+              />
             ))}
           </ul>
         </section>
