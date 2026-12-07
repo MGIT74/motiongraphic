@@ -761,6 +761,18 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
       }}
       onChangeSceneDuration={updateSceneDuration}
       onOpenFx={(id) => setFxOpen((open) => !(open && selectedElementId === id))}
+      onToggleMotionBlur={(id) => {
+        const loc = project.scenes.flatMap((sc) => sc.elements.map((el) => ({ sc, el }))).find((x) => x.el.id === id);
+        if (!loc) return;
+        commit(
+          updateElement(project, loc.sc.id, id, (el) => {
+            const { motionBlur: _m, ...rest } = el;
+            void _m;
+            return el.motionBlur ? rest : { ...rest, motionBlur: true };
+          }),
+          "motion-blur"
+        );
+      }}
       onChangeAudio={(patch, gesture) => {
         if (!project.audio) return;
         commit(setProjectAudio(project, { ...project.audio, ...patch }), "audio-clip", `audio-clip:${gesture}`);

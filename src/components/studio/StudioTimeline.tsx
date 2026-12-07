@@ -17,6 +17,17 @@ const DRAG_THRESHOLD_PX = 3;
 
 type DragMode = "move" | "trim-start" | "trim-end";
 
+/** Icône du flou de mouvement (cercle et ses traînées, comme dans After Effects). */
+function MotionBlurIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="pointer-events-none h-3.5 w-3.5" aria-hidden="true">
+      <circle cx="16" cy="12" r="5" fill="currentColor" />
+      <circle cx="10.5" cy="12" r="5" fill="currentColor" opacity="0.45" />
+      <circle cx="6" cy="12" r="5" fill="currentColor" opacity="0.2" />
+    </svg>
+  );
+}
+
 /** Couleur stable d'un groupe de calques. */
 function groupColor(id: string): string {
   let h = 0;
@@ -96,6 +107,7 @@ export default function StudioTimeline({
   onChangeAudio,
   onChangeSceneDuration,
   onOpenFx,
+  onToggleMotionBlur,
   onDropTemplate,
   compact = false,
 }: {
@@ -120,6 +132,8 @@ export default function StudioTimeline({
   onChangeSceneDuration?: (sceneIndex: number, duration: number) => void;
   /** Bouton « fx » d'un bloc : ouvre le tiroir des styles pour cet élément. */
   onOpenFx?: (elementId: string) => void;
+  /** Active / désactive le flou de mouvement d'un bloc. */
+  onToggleMotionBlur?: (elementId: string) => void;
   /** Template déposé depuis la bibliothèque à l'instant global `time`. */
   onDropTemplate?: (templateKey: string, time: number) => void;
   /** Écran étroit : pistes plus basses, libellés en icônes, poignées plus larges (doigt). */
@@ -527,6 +541,18 @@ export default function StudioTimeline({
           aria-label="Trim droit — glisser pour changer la durée"
           data-trim="end"
         />
+        {onToggleMotionBlur && !isMedia ? (
+          <span
+            role="button"
+            aria-pressed={!!element.motionBlur}
+            className={`absolute z-10 inline-flex h-5 w-6 cursor-pointer items-center justify-center rounded-md transition-opacity ${onOpenFx && (!element.custom || customLayerFxSource(element)) ? "right-[52px]" : "right-4"} ${element.motionBlur ? "bg-accent text-white opacity-100" : selected ? "bg-accent/30 text-white opacity-100" : "bg-black/40 text-white/80 opacity-0 group-hover:opacity-90"} hover:opacity-100`}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={() => onToggleMotionBlur(element.id)}
+            title={element.motionBlur ? "Flou de mouvement activé (cliquer pour désactiver)" : "Activer le flou de mouvement"}
+          >
+            <MotionBlurIcon />
+          </span>
+        ) : null}
         {onOpenFx && !isMedia && (!element.custom || customLayerFxSource(element)) ? (
           <span
             role="button"

@@ -782,6 +782,7 @@ export const MCP_PROJECT_TOOLS = [
         y: { type: "number" },
         scale: { type: "number" },
         rotation: { type: "number", description: "Rotation en degrés (-180 à 180)." },
+        motion_blur: { type: "boolean", description: "Flou de mouvement (comme After Effects) : true active, false désactive. Pas pour les médias." },
         text: { type: "string" },
         ...STYLE_PROPERTIES,
         ...MEDIA_PROPERTIES,
@@ -818,6 +819,8 @@ export const MCP_PROJECT_TOOLS = [
         if (patched.media) patched.media = applyMediaOptions(patched.media, input);
         const timing = optTiming(input);
         if (timing) patched.timing = timing;
+        if (input.motion_blur === true && patched.kind !== "media") patched.motionBlur = true;
+        if (input.motion_blur === false) delete patched.motionBlur;
         return patched;
       });
       const layer = input.layer;
