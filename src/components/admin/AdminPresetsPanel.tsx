@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ExternalLink, Loader2, Power } from "lucide-react";
 import { CUSTOM_PRESETS, presetAnimation } from "@/lib/studio/custom-presets";
 import { PresetThumb } from "@/components/studio/TemplateLibrary";
+import { AdminTemplateCard } from "./AdminTemplateCard";
 
 /**
  * Templates « sur mesure » livrés avec le Studio (animations de Claude : listes, icônes, images, sons).
@@ -13,7 +14,6 @@ export default function AdminPresetsPanel() {
   const [hidden, setHidden] = useState<string[] | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [hover, setHover] = useState<string | null>(null);
 
   useEffect(() => {
     fetch("/api/admin/site-settings", { cache: "no-store" })
@@ -48,33 +48,31 @@ export default function AdminPresetsPanel() {
         Animations écrites par Claude, avec réglages avancés (listes, icônes, images, sons). Les textes et la liste se modifient dans le Studio ; le code se met à jour avec le Studio.
       </p>
       {msg ? <p className={`mb-3 text-xs ${msg.ok ? "text-emerald-300" : "text-red-400"}`}>{msg.text}</p> : null}
-      <ul className="grid gap-3 sm:grid-cols-2">
+      <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {CUSTOM_PRESETS.map((preset) => {
           const ready = presetAnimation(preset);
           const isHidden = hidden?.includes(preset.id) ?? false;
           const items = ready ? Object.values(ready.values).find(Array.isArray)?.length : undefined;
           return (
-            <li key={preset.id} className="overflow-hidden rounded-2xl border border-line bg-surface/60" data-admin-preset={preset.id}>
-              <div onMouseEnter={() => setHover(preset.id)} onMouseLeave={() => setHover(null)} className="block">
-                <PresetThumb preset={preset} playing={hover === preset.id} />
-              </div>
-              <div className="p-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="font-semibold text-ink">{preset.name}</p>
+            <AdminTemplateCard
+              key={preset.id}
+              dataId={`preset:${preset.id}`}
+              title={preset.name}
+              description={preset.description}
+              meta={`preset:${preset.id} · ${ready ? `${Math.round(ready.duration * 10) / 10} s` : "invalide"}${items ? ` · ${items} éléments` : ""}${preset.speed && preset.speed !== 1 ? ` · vitesse ×${preset.speed}` : ""}`}
+              thumb={(playing) => <PresetThumb preset={preset} playing={playing} />}
+              badges={
+                <>
                   {hidden === null ? null : (
                     <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${isHidden ? "bg-amber-500/10 text-amber-300" : "bg-emerald-500/10 text-emerald-300"}`}>
                       {isHidden ? "Dépublié" : "Publié"}
                     </span>
                   )}
                   <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[11px] text-accent">{preset.category.label}</span>
-                </div>
-                <p className="mt-1 text-xs text-muted">{preset.description}</p>
-                <p className="mt-1 font-mono text-[11px] text-muted">
-                  preset:{preset.id} · {ready ? `${Math.round(ready.duration * 10) / 10} s` : "invalide"}
-                  {items ? ` · ${items} éléments` : ""}
-                  {preset.speed && preset.speed !== 1 ? ` · vitesse ×${preset.speed}` : ""}
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
+                </>
+              }
+              actions={
+                <>
                   <button
                     type="button"
                     onClick={() => void toggle(preset.id)}
@@ -84,17 +82,12 @@ export default function AdminPresetsPanel() {
                     {saving === preset.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Power className="h-3.5 w-3.5" aria-hidden="true" />}
                     {isHidden ? "Publier" : "Dépublier"}
                   </button>
-                  <a
-                    href="/studio"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex h-9 items-center gap-2 rounded-full border border-line px-3 text-xs font-medium text-ink hover:border-accent/50"
-                  >
+                  <a href="/studio" target="_blank" rel="noopener noreferrer" className="inline-flex h-9 items-center gap-2 rounded-full border border-line px-3 text-xs font-medium text-ink hover:border-accent/50">
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" /> Ouvrir le Studio
                   </a>
-                </div>
-              </div>
-            </li>
+                </>
+              }
+            />
           );
         })}
       </ul>

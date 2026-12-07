@@ -16,8 +16,10 @@ import {
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { COMPONENT_KEYS, getComponentMeta } from "@/lib/animations/registry";
-import { STUDIO_CATEGORIES } from "@/lib/studio/template-registry";
+import { registerCustomStudioTemplates, STUDIO_CATEGORIES } from "@/lib/studio/template-registry";
+import { AdminTemplateCard, AdminTemplateThumb } from "./AdminTemplateCard";
 import {
+  customElementKind,
   sanitizeCustomTemplate,
   fromCustomTemplateRow,
   type CustomTemplate,
@@ -54,6 +56,25 @@ function newTemplateId(): string {
 
 export default function TemplateLab({ backend }: { backend: "demo" | "supabase" }) {
   const [templates, setTemplates] = useState<CustomTemplate[]>([]);
+  // Aperçus : chaque template (brouillons compris) est enregistré auprès du moteur du Studio.
+  const previewKeys = useMemo(() => {
+    registerCustomStudioTemplates(
+      templates.map((t) => ({
+        id: t.id,
+        slug: t.slug,
+        name: t.name,
+        category: t.category,
+        sourceKind: t.sourceKind,
+        componentKey: t.componentKey,
+        elementKind: customElementKind(t),
+        defaultConfig: t.defaultConfig,
+        code: t.sourceKind === "code" ? t.code : undefined,
+        capabilities: t.sourceKind === "code" && t.code ? computeCodeCapabilities(t.code) : undefined,
+        version: t.version,
+      }))
+    );
+    return new Set(templates.filter((t) => (t.sourceKind === "component" ? !!t.componentKey : !!t.code)).map((t) => t.slug));
+  }, [templates]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [editor, setEditor] = useState<EditorForm | null>(null);
@@ -426,15 +447,23 @@ export default function TemplateLab({ backend }: { backend: "demo" | "supabase" 
       ) : (
         <>
           {/* Liste */}
-          <ul className="flex flex-col gap-2.5">
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {templates.map((t) => (
-              <li
+              <AdminTemplateCard
                 key={t.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface/60 px-4 py-3"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="truncate text-sm font-semibold text-ink">{t.name}</p>
+                dataId={t.slug}
+                title={t.name}
+                description={t.description || undefined}
+                meta={`/templates/${t.slug}`}
+                thumb={(playing) =>
+                  previewKeys.has(t.slug) ? (
+                    <AdminTemplateThumb templateKey={t.slug} config={t.defaultConfig} playing={playing} zoom={t.sourceKind === "code" ? 1 : 1.9} />
+                  ) : (
+                    <span className="grid aspect-video w-full place-items-center bg-black text-[11px] text-muted">Aperçu indisponible</span>
+                  )
+                }
+                badges={
+                  <>
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
                         t.status === "published"
@@ -446,44 +475,43 @@ export default function TemplateLab({ backend }: { backend: "demo" | "supabase" 
                     >
                       {t.status}
                     </span>
-                    <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[10px] text-accent">
-                      v{t.version}
-                    </span>
+                    <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[10px] text-accent">v{t.version}</span>
                     <span className="rounded-full border border-line px-2 py-0.5 font-mono text-[10px] text-muted">
                       {t.sourceKind === "component" ? t.componentKey : "code source"}
                     </span>
-                  </div>
-                  <p className="mt-1 truncate font-mono text-xs text-muted">/templates/{t.slug}</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <a
-                    href={`/templates/${t.slug}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line px-3 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-ink"
-                  >
-                    <Upload className="h-3.5 w-3.5" aria-hidden="true" /> Page publique
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => setEditor(formFromTemplate(t))}
-                    className="inline-flex h-9 cursor-pointer items-center rounded-full border border-line px-3 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-ink"
-                  >
-                    Modifier
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void remove(t.id)}
-                    className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-line text-muted transition-colors hover:border-red-500/50 hover:text-red-300"
-                    aria-label={`Supprimer ${t.name}`}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              </li>
+                  </>
+                }
+                actions={
+                  <>
+                    <a
+                      href={`/templates/${t.slug}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line px-3 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-ink"
+                    >
+                      <Upload className="h-3.5 w-3.5" aria-hidden="true" /> Page publique
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setEditor(formFromTemplate(t))}
+                      className="inline-flex h-9 cursor-pointer items-center rounded-full border border-line px-3 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-ink"
+                    >
+                      Modifier
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void remove(t.id)}
+                      className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-line text-muted transition-colors hover:border-red-500/50 hover:text-red-300"
+                      aria-label={`Supprimer ${t.name}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </>
+                }
+              />
             ))}
             {templates.length === 0 ? (
-              <li className="rounded-2xl border border-dashed border-line px-4 py-10 text-center text-sm text-muted">
+              <li className="col-span-full rounded-2xl border border-dashed border-line px-4 py-10 text-center text-sm text-muted">
                 Aucun template personnalisé. Cliquez « Nouveau template » pour créer le premier.
               </li>
             ) : null}
