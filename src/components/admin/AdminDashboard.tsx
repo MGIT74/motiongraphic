@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CircleAlert, Loader2, Pencil, Plus, Power, Trash2, Eye, LayoutDashboard, Layers3, FolderOpen, BarChart3, ExternalLink, TrendingUp, Copy, Activity, ArrowUpRight, Film , Code2, Clapperboard, Users, Plug, Settings } from "lucide-react";
 import BrandMark from "@/components/brand/LogoMark";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
+import AdminPresetsPanel from "./AdminPresetsPanel";
 import TemplateLab from "@/components/admin/TemplateLab";
 import { ANIMATION_SELECT, type AnimationRowLike } from "@/lib/template-mappers";
 import { COMPONENT_KEYS } from "@/lib/animations/registry";
@@ -438,6 +439,7 @@ export default function AdminDashboard({ isAdmin }: { isAdmin: boolean }) {
           ) : null}
       {tab === "templates" ? (
         <section>
+          <AdminPresetsPanel />
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-lg font-semibold">Templates</h2>
             <button
@@ -554,7 +556,10 @@ export default function AdminDashboard({ isAdmin }: { isAdmin: boolean }) {
           </ul>
         </section>
       ) : tab === "lab" ? (
-        <TemplateLab backend="supabase" />
+        <>
+          <AdminPresetsPanel />
+          <TemplateLab backend="supabase" />
+        </>
       ) : null}
 
         </div>

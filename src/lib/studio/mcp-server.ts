@@ -2,6 +2,7 @@ import type { AnimationConfig } from "@/types/animation";
 import { requireMcpPrincipal } from "./mcp-auth";
 
 import { isSupabaseConfigured, supabaseUrl } from "@/lib/supabase/config";
+import { readSiteSettings } from "@/lib/showcase/site-settings";
 import { CUSTOM_PRESETS, isPresetKey, makePresetElement, PRESET_PREFIX, presetAnimation } from "@/lib/studio/custom-presets";
 import { listAllPublishedTemplates } from "@/lib/templates/registry";
 import { listPublishedCustomTemplates } from "@/lib/templates/custom-store";
@@ -372,6 +373,12 @@ async function needProject(input: McpInput): Promise<{ project: StudioProject; p
   return { project, projectId, userId };
 }
 
+/** Templates sur mesure publiés (ceux dépubliés dans l'admin sont exclus). */
+async function visiblePresets() {
+  const hidden = (await readSiteSettings().catch(() => ({ hidden_presets: [] as string[] }))).hidden_presets;
+  return CUSTOM_PRESETS.filter((p) => !hidden.includes(p.id));
+}
+
 export const MCP_PROJECT_TOOLS = [
   {
     name: "list_templates",
@@ -389,7 +396,7 @@ export const MCP_PROJECT_TOOLS = [
           source: t.builtIn ? "builtin" : "custom",
           ...(t.custom?.numbersOnly ? { numbers_only: true, usage: "Effet pour les chiffres : à utiliser sur un texte qui contient un nombre." } : {}),
         })).concat(
-          CUSTOM_PRESETS.map((p) => ({
+          (await visiblePresets()).map((p) => ({
             template_key: PRESET_PREFIX + p.id,
             name: p.name,
             category: p.category.id,
@@ -595,6 +602,7 @@ export const MCP_PROJECT_TOOLS = [
       const sceneIdx = needIndex(input, project);
 
       if (isPresetKey(templateKey)) {
+        if (!(await visiblePresets()).some((p) => PRESET_PREFIX + p.id === templateKey)) throw new McpToolError(`Template inconnu ou non publié : ${templateKey}`);
         const element = makePresetElement(templateKey, project.brand, { start: optNumber(input, "start") ?? currentSceneEnd(project, sceneIdx), timing: optTiming(input) });
         if (!element) throw new McpToolError(`Template inconnu : ${templateKey}`);
         const placed = { ...element, x: optNumber(input, "x") ?? element.x, y: optNumber(input, "y") ?? element.y, scale: optNumber(input, "scale") ?? element.scale };
