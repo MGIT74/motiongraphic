@@ -27,6 +27,7 @@ export default function TemplateLibrary({
   project: StudioProject;
   onAddElement: (templateKey: string) => void;
 }) {
+  const hiddenPresets = useHiddenPresets();
   return (
     <div className="flex flex-col gap-4">
       <p className="px-1 text-[11px] leading-relaxed text-muted">
@@ -35,7 +36,7 @@ export default function TemplateLibrary({
           Survolez pour voir l&apos;animation. Cliquez pour l&apos;ajouter à la suite, ou glissez-la sur la timeline ou l&apos;aperçu.
         </span>
       </p>
-      {presetCategories().map((cat) => (
+      {presetCategories(hiddenPresets).map((cat) => (
         <div key={cat.id}>
           <p className="mb-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-muted">{cat.label}</p>
           <div className="grid grid-cols-2 gap-2">
@@ -72,9 +73,28 @@ export default function TemplateLibrary({
   );
 }
 
-function presetCategories() {
+/** Templates sur mesure dépubliés depuis l'admin (réglages du site). */
+export function useHiddenPresets(): string[] | null {
+  const [hidden, setHidden] = useState<string[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/site-settings", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j: { hidden_presets?: unknown }) => alive && setHidden(Array.isArray(j.hidden_presets) ? j.hidden_presets.filter((x): x is string => typeof x === "string") : []))
+      .catch(() => alive && setHidden([]));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return hidden;
+}
+
+function presetCategories(hidden: string[] | null) {
   const cats: { id: string; label: string; presets: CustomPreset[] }[] = [];
+  // Liste non encore chargée : rien n'apparaît (pas d'éclair d'un template dépublié).
+  if (hidden === null) return cats;
   for (const p of CUSTOM_PRESETS) {
+    if (hidden.includes(p.id)) continue;
     const c = cats.find((x) => x.id === p.category.id);
     if (c) c.presets.push(p);
     else cats.push({ ...p.category, presets: [p] });
@@ -110,7 +130,7 @@ function PresetCard({ preset, project, onAdd }: { preset: CustomPreset; project:
       aria-label={`Ajouter ${preset.name} (${D} s)`}
       data-template-card={key}
     >
-      <PresetThumb preset={preset} project={project} playing={active} />
+      <PresetThumb preset={preset} brand={project.brand} playing={active} />
       <span className="flex items-center gap-1 px-2 py-1.5">
         <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-ink">{preset.name}</span>
         <span className="shrink-0 font-mono text-[9px] text-muted">{Math.round(D * 10) / 10}s</span>
@@ -120,7 +140,7 @@ function PresetCard({ preset, project, onAdd }: { preset: CustomPreset; project:
   );
 }
 
-function PresetThumb({ preset, project, playing }: { preset: CustomPreset; project: StudioProject; playing: boolean }) {
+export function PresetThumb({ preset, brand, playing }: { preset: CustomPreset; brand?: StudioProject["brand"]; playing: boolean }) {
   const ready = presetAnimation(preset);
   const D = ready?.duration ?? 3;
   const restTime = Math.round(D * 0.6 * 30) / 30;
@@ -143,7 +163,7 @@ function PresetThumb({ preset, project, playing }: { preset: CustomPreset; proje
     };
   }, [playing, D, restTime]);
   if (!ready) return null;
-  const config = { ...brandedConfig({ ...presetBaseConfig(D) }, "text", project.brand), backgroundColor: "transparent", fields: ready.values, ...(preset.speed ? { speed: preset.speed } : {}) };
+  const config = { ...brandedConfig({ ...presetBaseConfig(D) }, "text", brand), backgroundColor: "transparent", fields: ready.values, ...(preset.speed ? { speed: preset.speed } : {}) };
   return (
     <span className="relative block aspect-video w-full overflow-hidden bg-black" style={{ containerType: "size" }} aria-hidden="true">
       <span className="pointer-events-none absolute inset-0 block">
