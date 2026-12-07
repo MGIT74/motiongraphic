@@ -3,10 +3,14 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { GripVertical } from "lucide-react";
 import type { StudioProject } from "@/lib/studio/project-model";
-import { brandedConfig, FRAME_SECONDS } from "@/lib/studio/project-model";
+import { brandedConfig, FRAME_SECONDS, makeDefaultConfig } from "@/lib/studio/project-model";
+
+const presetBaseConfig = (duration: number) => ({ ...makeDefaultConfig(), duration });
 import { isNumbersOnly, STUDIO_CATEGORIES, STUDIO_TEMPLATES, type CustomStudioTemplateMeta, type StudioTemplateMeta } from "@/lib/studio/template-registry";
 import type { ComponentKey } from "@/types/animation";
 import ControlledAnimation from "./ControlledAnimation";
+import { CUSTOM_PRESETS, PRESET_PREFIX, presetAnimation, type CustomPreset } from "@/lib/studio/custom-presets";
+import { CUSTOM_CODE_KEY } from "@/lib/studio/custom-animation";
 
 /** Type MIME du glisser-déposer d'un template (bibliothèque → timeline / aperçu). */
 export const TEMPLATE_DRAG_TYPE = "application/x-mgsi-template";
@@ -31,6 +35,16 @@ export default function TemplateLibrary({
           Survolez pour voir l&apos;animation. Cliquez pour l&apos;ajouter à la suite, ou glissez-la sur la timeline ou l&apos;aperçu.
         </span>
       </p>
+      {presetCategories().map((cat) => (
+        <div key={cat.id}>
+          <p className="mb-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-muted">{cat.label}</p>
+          <div className="grid grid-cols-2 gap-2">
+            {cat.presets.map((preset) => (
+              <PresetCard key={preset.id} preset={preset} project={project} onAdd={() => onAddElement(PRESET_PREFIX + preset.id)} />
+            ))}
+          </div>
+        </div>
+      ))}
       {STUDIO_CATEGORIES.map((category) => {
         // Bibliothèque d'ajout : SEULEMENT les templates pilotables par la
         // timeline (contrat renderAt / builder GSAP). Les non-pilotables
@@ -55,6 +69,87 @@ export default function TemplateLibrary({
         );
       })}
     </div>
+  );
+}
+
+function presetCategories() {
+  const cats: { id: string; label: string; presets: CustomPreset[] }[] = [];
+  for (const p of CUSTOM_PRESETS) {
+    const c = cats.find((x) => x.id === p.category.id);
+    if (c) c.presets.push(p);
+    else cats.push({ ...p.category, presets: [p] });
+  }
+  return cats;
+}
+
+/** Vignette d'un template « animation sur mesure » : réglages, listes et sons compris. */
+function PresetCard({ preset, project, onAdd }: { preset: CustomPreset; project: StudioProject; onAdd: () => void }) {
+  const [active, setActive] = useState(false);
+  const ready = presetAnimation(preset);
+  if (!ready) return null;
+  const key = PRESET_PREFIX + preset.id;
+  const D = ready.duration;
+  const onDragStart = (e: DragEvent) => {
+    e.dataTransfer.setData(TEMPLATE_DRAG_TYPE, key);
+    e.dataTransfer.setData("text/plain", preset.name);
+    e.dataTransfer.effectAllowed = "copy";
+    setActive(false);
+  };
+  return (
+    <button
+      type="button"
+      draggable
+      onDragStart={onDragStart}
+      onClick={onAdd}
+      onMouseEnter={() => setActive(true)}
+      onMouseLeave={() => setActive(false)}
+      onFocus={() => setActive(true)}
+      onBlur={() => setActive(false)}
+      title={preset.description}
+      className="group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-line bg-background/60 text-left transition-colors hover:border-accent/60 focus-visible:border-accent focus-visible:outline-none"
+      aria-label={`Ajouter ${preset.name} (${D} s)`}
+      data-template-card={key}
+    >
+      <PresetThumb preset={preset} project={project} playing={active} />
+      <span className="flex items-center gap-1 px-2 py-1.5">
+        <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-ink">{preset.name}</span>
+        <span className="shrink-0 font-mono text-[9px] text-muted">{Math.round(D * 10) / 10}s</span>
+        <GripVertical className="h-3 w-3 shrink-0 text-muted/50 group-hover:text-muted" aria-hidden="true" />
+      </span>
+    </button>
+  );
+}
+
+function PresetThumb({ preset, project, playing }: { preset: CustomPreset; project: StudioProject; playing: boolean }) {
+  const ready = presetAnimation(preset);
+  const D = ready?.duration ?? 3;
+  const restTime = Math.round(D * 0.6 * 30) / 30;
+  const [time, setTime] = useState(restTime);
+  const raf = useRef<number | null>(null);
+  useEffect(() => {
+    if (!playing) {
+      const id = requestAnimationFrame(() => setTime(restTime));
+      return () => cancelAnimationFrame(id);
+    }
+    const t0 = performance.now();
+    const loop = (now: number) => {
+      const t = ((now - t0) / 1000) % (D + 0.6);
+      setTime(Math.min(t, D - FRAME_SECONDS));
+      raf.current = requestAnimationFrame(loop);
+    };
+    raf.current = requestAnimationFrame(loop);
+    return () => {
+      if (raf.current) cancelAnimationFrame(raf.current);
+    };
+  }, [playing, D, restTime]);
+  if (!ready) return null;
+  const config = { ...brandedConfig({ ...presetBaseConfig(D) }, "text", project.brand), backgroundColor: "transparent", fields: ready.values, ...(preset.speed ? { speed: preset.speed } : {}) };
+  return (
+    <span className="relative block aspect-video w-full overflow-hidden bg-black" style={{ containerType: "size" }} aria-hidden="true">
+      <span className="pointer-events-none absolute inset-0 block">
+        <ControlledAnimation templateKey={CUSTOM_CODE_KEY as ComponentKey} config={config} localTime={time} elementDuration={D} timing="fit" custom={ready.custom} preview />
+      </span>
+    </span>
   );
 }
 
