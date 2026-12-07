@@ -7,6 +7,7 @@ import { AudioLines, Eye, EyeOff, Film, Image as ImageIcon, Magnet, Minus, Plus,
 import type { ProjectAudio, StudioElement, StudioProject } from "@/lib/studio/project-model";
 import { audioClipLength, audioWordsOnTimeline, customLayerFxSource, roundToFrame, sceneOffsets } from "@/lib/studio/project-model";
 import { TEMPLATE_DRAG_TYPE } from "./TemplateLibrary";
+import { LiveTime, type TimeStore } from "@/lib/studio/clock";
 
 const ZOOM_MIN = 24;
 const ZOOM_MAX = 240;
@@ -97,6 +98,7 @@ function blockCues(
 export default function StudioTimeline({
   project,
   time,
+  timeStore,
   duration,
   sceneIndex,
   selectedElementId,
@@ -115,6 +117,8 @@ export default function StudioTimeline({
 }: {
   project: StudioProject;
   time: number;
+  /** Temps en direct (lecture) : seule la tête de lecture le suit. */
+  timeStore?: TimeStore;
   duration: number;
   sceneIndex: number;
   selectedElementId: string | null;
@@ -810,7 +814,7 @@ export default function StudioTimeline({
             ) : null}
 
             {/* Playhead */}
-            <Playhead time={time} pxPerSec={pxPerSec} />
+            {timeStore ? <LiveTime store={timeStore}>{(t) => <Playhead time={t} pxPerSec={pxPerSec} />}</LiveTime> : <Playhead time={time} pxPerSec={pxPerSec} />}
           </div>
         </div>
       </div>
