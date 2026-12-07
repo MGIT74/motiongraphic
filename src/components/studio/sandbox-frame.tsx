@@ -517,7 +517,11 @@ export default function SandboxTimelineFrame({
           if (outstanding.length > 0) {
             const [seqOutstanding, pendingOutstanding] = outstanding[outstanding.length - 1];
             if (seqOutstanding !== lastParamsSeqRef.current) {
-              win.postMessage({ type: "mgsi:seek", session: sessionId, t: pendingOutstanding.t ?? 0, id: seqOutstanding }, "*");
+              // Re-jeu à l'instant COURANT (pas celui de la demande perdue) : sinon le calque
+              // reste figé sur une image ancienne si plus aucun SEEK ne suit (scrub terminé).
+              const now = currentTimeRef.current;
+              pendingOutstanding.t = now;
+              win.postMessage({ type: "mgsi:seek", session: sessionId, t: now, id: seqOutstanding }, "*");
             }
           }
           return;

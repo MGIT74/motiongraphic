@@ -132,16 +132,26 @@ const PRELUDE_V2_SOURCE = `
   function applyParts() {
     try {
       var cfg = (window.MGSI_CONFIG && window.MGSI_CONFIG.parts) || {};
+      // Calque dégroupé : seule sa partie est visible (même imbriquée dans une partie cachée) ;
+      // le décor hors parties (fond…) n'est dessiné que par le calque de base.
+      var grp = window.MGSI_CONFIG && window.MGSI_CONFIG.group;
+      var own = grp && typeof grp.part === "string" ? grp.part : null;
+      if (document.body) {
+        if (own && !grp.base) { document.body.style.visibility = "hidden"; document.body.setAttribute("data-mgsi-hidden", "1"); }
+        else if (document.body.getAttribute("data-mgsi-hidden")) { document.body.style.visibility = ""; document.body.removeAttribute("data-mgsi-hidden"); }
+      }
       var W = window.innerWidth, H = window.innerHeight;
       var els = document.querySelectorAll("[data-part]");
       for (var i = 0; i < els.length && i < 300; i++) {
         var el = els[i];
-        var o = cfg[el.getAttribute("data-part")] || {};
+        var key = el.getAttribute("data-part");
+        var o = cfg[key] || {};
         var dx = Number(o.dx) || 0, dy = Number(o.dy) || 0, sc = Number(o.s) || 1, rot = Number(o.r) || 0;
         el.style.translate = dx || dy ? dx * W + "px " + dy * H + "px" : "";
         el.style.scale = sc !== 1 ? String(sc) : "";
         el.style.rotate = rot ? rot + "deg" : "";
         if (o.hidden) { el.style.visibility = "hidden"; el.setAttribute("data-mgsi-hidden", "1"); }
+        else if (own && key === own) { el.style.visibility = "visible"; el.setAttribute("data-mgsi-hidden", "1"); }
         else if (el.getAttribute("data-mgsi-hidden")) { el.style.visibility = ""; el.removeAttribute("data-mgsi-hidden"); }
       }
     } catch (e) {}

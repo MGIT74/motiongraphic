@@ -2,7 +2,7 @@
 
 import { useContext, useEffect, useMemo, useState } from "react";
 import type { AnimationConfig } from "@/types/animation";
-import { autoParams, type CustomAnimation } from "@/lib/studio/custom-animation";
+import { autoParams, expandParts, type CustomAnimation } from "@/lib/studio/custom-animation";
 import { MediaRuntimeContext, pendingMediaWaits } from "./MediaLayer";
 
 /**
@@ -91,7 +91,10 @@ export function useCustomParams(config: AnimationConfig, custom: CustomAnimation
     if (!custom) return config;
     const auto = autoParams(custom, config.fields);
     const fields = ids.length ? resolveImages(config.fields, dataUrls) : config.fields;
-    return { ...config, fields, ...(auto ? { auto } : {}) } as AnimationConfig;
+    // Calque dégroupé : il n'affiche que sa partie ; le calque de la 1re partie garde aussi
+    // le décor commun (fond…), pour qu'aucun calque ne recouvre ceux du dessous.
+    const group = custom.group ? { part: custom.group.part, base: expandParts(custom, config.fields)[0]?.key === custom.group.part } : null;
+    return { ...config, fields, ...(auto ? { auto } : {}), ...(group ? { group } : {}) } as AnimationConfig;
     // dataUrls change hors React : `bump` force le recalcul.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config, custom, ids, runtime.urls, dataUrls.size]);
