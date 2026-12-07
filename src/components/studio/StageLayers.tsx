@@ -54,6 +54,18 @@ export default function StageLayers({
   );
 }
 
+/**
+ * Instants des échantillons du flou de mouvement : obturation de 360° (une image à 30 i/s),
+ * 4 échantillons en plus de l'instant courant, répartis vers l'arrière.
+ */
+export const MOTION_BLUR_SAMPLES = 4;
+function blurSamples(localTime: number): number[] {
+  const shutter = 1 / 30;
+  const out: number[] = [];
+  for (let k = 1; k <= MOTION_BLUR_SAMPLES; k++) out.push(Math.max(0, localTime - (shutter * k) / MOTION_BLUR_SAMPLES));
+  return out;
+}
+
 function easeInOut(x: number): number {
   return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 }
@@ -124,14 +136,32 @@ function SceneLayers({
               {element.kind === "media" ? (
                 <MediaLayer element={element} asset={project.media.find((m) => m.id === element.media?.assetId)} localTime={localTime} />
               ) : (
-                <ControlledAnimation
-                  templateKey={element.templateKey as ComponentKey}
-                  config={{ ...element.config, backgroundColor: "transparent" }}
-                  localTime={localTime}
-                  elementDuration={element.duration}
-                  timing={element.timing}
-                  custom={element.custom}
-                />
+                <>
+                  <ControlledAnimation
+                    templateKey={element.templateKey as ComponentKey}
+                    config={{ ...element.config, backgroundColor: "transparent" }}
+                    localTime={localTime}
+                    elementDuration={element.duration}
+                    timing={element.timing}
+                    custom={element.custom}
+                  />
+                  {/* Flou de mouvement : instants antérieurs empilés. La couche n° i (0 = l'instant
+                   * courant, en dessous) a une opacité 1/(i+1) : le résultat est la moyenne des instants. */}
+                  {element.motionBlur
+                    ? blurSamples(localTime).map((t, i) => (
+                        <div key={i} className="absolute inset-0" style={{ opacity: 1 / (i + 2) }} aria-hidden="true" data-blur-sample="">
+                          <ControlledAnimation
+                            templateKey={element.templateKey as ComponentKey}
+                            config={{ ...element.config, backgroundColor: "transparent" }}
+                            localTime={t}
+                            elementDuration={element.duration}
+                            timing={element.timing}
+                            custom={element.custom}
+                          />
+                        </div>
+                      ))
+                    : null}
+                </>
               )}
             </div>
           </div>

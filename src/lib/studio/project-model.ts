@@ -170,6 +170,11 @@ export interface StudioElement {
   rotation?: number;
   /** Calque masqué (œil fermé) : absent de l'aperçu et de l'export. */
   hidden?: boolean;
+  /**
+   * Flou de mouvement (comme After Effects) : chaque image mélange plusieurs instants
+   * pris pendant l'obturation (angle 360° = une image). Aperçu et export.
+   */
+  motionBlur?: boolean;
   /** Élément média (kind = "media") : image/vidéo importée et son habillage. */
   media?: MediaOptions;
   /**
@@ -446,6 +451,7 @@ export function validateProject(input: unknown): StudioProject | null {
           scale: clampNumber(Number(e.scale), 0.2, 3),
           ...(Number.isFinite(Number(e.rotation)) && Number(e.rotation) !== 0 ? { rotation: clampNumber(Number(e.rotation), -180, 180) } : {}),
           ...(e.hidden === true ? { hidden: true } : {}),
+          ...(e.motionBlur === true && e.kind !== "media" ? { motionBlur: true } : {}),
           ...(ELEMENT_TIMINGS.includes(e.timing as ElementTiming) ? { timing: e.timing as ElementTiming } : {}),
           ...(media ? { media } : {}),
           ...(custom ? { custom } : {}),
