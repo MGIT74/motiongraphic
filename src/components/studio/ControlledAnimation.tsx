@@ -19,6 +19,9 @@ import { StaggeredCards01Frame } from "@/components/animations/StaggeredCards01"
 import { LogoReveal01Frame } from "@/components/animations/LogoReveal01";
 import MinimalSaaSUIShowcase01 from "@/components/animations/MinimalSaaSUIShowcase01";
 
+/** Vitesse d'un calque (1 par défaut, bornée à 0,1–20). */
+const speedOf = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.min(20, Math.max(0.1, v)) : 1);
+
 const STUDIO_FRAMES: Record<ComponentKey, ComponentType<AnimationComponentProps>> = {
   "kinetic-type-01": KineticTypography01Frame,
   "text-reveal-01": TextReveal01Frame,
@@ -154,13 +157,14 @@ export default function ControlledAnimation({
              * les acks sont immédiats et la CSP reste réelle (via <meta>). */
             code={(sandboxCode ?? "") + ""}
             params={config as import("@/components/studio/sandbox-frame").SandboxParams}
-            /* Calque coupé au début (dégroupé au repère) : on décale le temps du contrat. */
-            time={timelineTimeFor(localTime + (custom?.offset ?? 0), {
+            /* Calque coupé au début (dégroupé au repère) : on décale le temps du contrat.
+             * Vitesse : le contrat avance `speed` fois plus vite ; l'offset est en temps du contrat. */
+            time={timelineTimeFor(localTime + (custom?.offset ?? 0) / speedOf(config.speed), {
               total,
               outAt: sandboxMeta?.sandboxContract?.outAt,
-              elementDuration: (elementDuration ?? config.duration) + (custom?.offset ?? 0),
+              elementDuration: (elementDuration ?? config.duration) + (custom?.offset ?? 0) / speedOf(config.speed),
               timing,
-              speed: 1,
+              speed: speedOf(config.speed),
             })}
             compatible={sandboxMeta?.timeDriven ?? false}
           />

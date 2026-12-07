@@ -747,9 +747,15 @@ export function ungroupCustomElement(project: StudioProject, elementId: string):
     const baseOffset = el.custom.offset ?? 0;
     const copies: StudioElement[] = parts.map((part) => {
       // Repère d'apparition : le calque commence à l'entrée de sa partie (coupé au début, comme une vidéo).
+      // shift : temps du contrat coupé ; blockShift : le même, en temps de la vidéo (vitesse du calque).
+      const speed = typeof el.config.speed === "number" && el.config.speed > 0 ? Math.min(20, Math.max(0.1, el.config.speed)) : 1;
       let shift = part.in !== undefined && part.in > baseOffset ? part.in - baseOffset : 0;
-      if (el.duration - shift < 0.3) shift = Math.max(0, el.duration - 0.3);
-      shift = roundToFrame(shift);
+      let blockShift = shift / speed;
+      if (el.duration - blockShift < 0.3) {
+        blockShift = Math.max(0, el.duration - 0.3);
+        shift = blockShift * speed;
+      }
+      blockShift = roundToFrame(blockShift);
       const placement: NonNullable<AnimationConfig["parts"]> = {};
       for (const other of parts) {
         placement[other.key] = other.key === part.key ? { ...(el.config.parts?.[part.key] ?? {}) } : { hidden: true };
@@ -758,10 +764,10 @@ export function ungroupCustomElement(project: StudioProject, elementId: string):
         ...el,
         id: uid(),
         label: `${el.label} · ${part.label}`.slice(0, 60),
-        start: roundToFrame(el.start + shift),
-        duration: roundToFrame(el.duration - shift),
+        start: roundToFrame(el.start + blockShift),
+        duration: roundToFrame(el.duration - blockShift),
         config: { ...el.config, parts: placement },
-        custom: { ...el.custom!, group: { id: groupId, part: part.key }, ...(baseOffset + shift > 0 ? { offset: roundToFrame(baseOffset + shift) } : {}) },
+        custom: { ...el.custom!, group: { id: groupId, part: part.key }, ...(baseOffset + shift > 0 ? { offset: Math.round((baseOffset + shift) * 1000) / 1000 } : {}) },
       };
     });
     ids = copies.map((c) => c.id);
@@ -901,7 +907,7 @@ export function regroupCustomElements(
       for (const f of m.custom!.fields) if (f.part === key && m.config.fields?.[f.key] !== undefined) fields = { ...fields, [f.key]: m.config.fields[f.key] };
     }
     // Les calques coupés au début (offset) repartent de l'origine de l'animation.
-    const start = roundToFrame(Math.max(0, Math.min(...members.map((m) => m.start - (m.custom?.offset ?? 0)))));
+    const start = roundToFrame(Math.max(0, Math.min(...members.map((m) => m.start - (m.custom?.offset ?? 0) / (typeof m.config.speed === "number" && m.config.speed > 0 ? Math.min(20, Math.max(0.1, m.config.speed)) : 1)))));
     const end = Math.max(...members.map((m) => m.start + m.duration));
     const { group: _group, offset: _offset, ...custom } = base.custom!;
     void _group;

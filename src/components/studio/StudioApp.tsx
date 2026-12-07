@@ -732,7 +732,9 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
         let next = updateElement(project, sceneId, elementId, (el) => {
           // Rogner le début d'une animation sur mesure = couper le début (comme une vidéo).
           if (el.custom && !moved && delta) {
-            const offset = Math.max(0, roundToFrame((el.custom.offset ?? 0) + delta));
+            // delta est en temps de la vidéo ; l'offset en temps du contrat (× vitesse).
+            const speed = typeof el.config.speed === "number" && el.config.speed > 0 ? Math.min(20, Math.max(0.1, el.config.speed)) : 1;
+            const offset = Math.max(0, Math.round(((el.custom.offset ?? 0) + delta * speed) * 1000) / 1000);
             const { offset: _o, ...rest } = el.custom;
             void _o;
             return { ...el, ...timing, custom: offset > 0 ? { ...rest, offset } : rest };
