@@ -1,10 +1,10 @@
 "use client";
 
-import type { CSSProperties } from "react";
+import { useContext, type CSSProperties } from "react";
 import type { SceneTransitionType, StudioProject } from "@/lib/studio/project-model";
 import { FRAME_SECONDS, roundToFrame, sceneIndexAtTime, sceneOffsets, transitionDurationOf } from "@/lib/studio/project-model";
 import ControlledAnimation from "./ControlledAnimation";
-import MediaLayer from "./MediaLayer";
+import MediaLayer, { MediaRuntimeContext } from "./MediaLayer";
 import type { ComponentKey } from "@/types/animation";
 
 /**
@@ -59,6 +59,8 @@ export default function StageLayers({
  * 4 échantillons en plus de l'instant courant, répartis vers l'arrière.
  */
 export const MOTION_BLUR_SAMPLES = 4;
+/** Échantillons actifs pendant la lecture dans le Studio. */
+const LIVE_BLUR_SAMPLES = 2;
 function blurSamples(localTime: number): number[] {
   const shutter = 1 / 30;
   const out: number[] = [];
@@ -101,6 +103,9 @@ function SceneLayers({
 }) {
   const scene = project.scenes[Math.min(sceneIndex, project.scenes.length - 1)];
   const sceneStart = sceneOffsets(project)[sceneIndex] ?? 0;
+  const runtime = useContext(MediaRuntimeContext);
+  const lightBlur = runtime.playing && !runtime.deterministic;
+
   const active = endState
     ? scene.elements.filter((el) => !el.hidden && el.start + el.duration >= scene.duration - FRAME_SECONDS / 2)
     : scene.elements.filter((el) => !el.hidden && time >= sceneStart + el.start && time < sceneStart + el.start + el.duration);
@@ -148,18 +153,23 @@ function SceneLayers({
                   {/* Flou de mouvement : instants antérieurs empilés. La couche n° i (0 = l'instant
                    * courant, en dessous) a une opacité 1/(i+1) : le résultat est la moyenne des instants. */}
                   {element.motionBlur
-                    ? blurSamples(localTime).map((t, i) => (
-                        <div key={i} className="absolute inset-0" style={{ opacity: 1 / (i + 2) }} aria-hidden="true" data-blur-sample="">
+                    ? blurSamples(localTime).map((t, i) => {
+                        // Lecture : 2 échantillons suffisent (les autres restent chargés mais figés et cachés) ;
+                        // qualité complète à l'arrêt et à l'export.
+                        const off = lightBlur && i >= LIVE_BLUR_SAMPLES;
+                        return (
+                        <div key={i} className="absolute inset-0" style={off ? { opacity: 0, visibility: "hidden" } : { opacity: 1 / (i + 2) }} aria-hidden="true" data-blur-sample="">
                           <ControlledAnimation
                             templateKey={element.templateKey as ComponentKey}
                             config={{ ...element.config, backgroundColor: "transparent" }}
-                            localTime={t}
+                            localTime={off ? 0 : t}
                             elementDuration={element.duration}
                             timing={element.timing}
                             custom={element.custom}
                           />
                         </div>
-                      ))
+                        );
+                      })
                     : null}
                 </>
               )}

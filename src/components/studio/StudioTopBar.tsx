@@ -4,6 +4,7 @@ import type React from "react";
 import Link from "next/link";
 import { ArrowLeft, Check, Loader2, Play, Plus, Redo2, Undo2 } from "lucide-react";
 import { PROJECT_FORMATS, STUDIO_FPS, type ProjectFormat } from "@/lib/studio/project-model";
+import { LiveTime, type TimeStore } from "@/lib/studio/clock";
 
 function formatTimecode(time: number, fps = STUDIO_FPS): string {
   const totalFrames = Math.floor(time * fps);
@@ -27,6 +28,7 @@ export default function StudioTopBar({
   playing,
   onTogglePlay,
   time,
+  timeStore,
   duration,
   saveState,
   cloudState,
@@ -49,6 +51,8 @@ export default function StudioTopBar({
   playing: boolean;
   onTogglePlay: () => void;
   time: number;
+  /** Temps en direct (lecture) : seul le timecode le suit. */
+  timeStore?: TimeStore;
   duration: number;
   saveState: StudioSaveState;
   cloudState?: "local" | "synced" | "error" | "conflict" | null;
@@ -116,7 +120,13 @@ export default function StudioTopBar({
             <Play className="h-4 w-4" aria-hidden="true" />
           )}
           <span className="font-mono text-xs">
-            {compact ? formatTimecode(time, fps).slice(0, 5) : `${formatTimecode(time, fps)} / ${formatTimecode(duration, fps)}`}
+            {timeStore ? (
+              <LiveTime store={timeStore}>{(t) => (compact ? formatTimecode(t, fps).slice(0, 5) : `${formatTimecode(t, fps)} / ${formatTimecode(duration, fps)}`)}</LiveTime>
+            ) : compact ? (
+              formatTimecode(time, fps).slice(0, 5)
+            ) : (
+              `${formatTimecode(time, fps)} / ${formatTimecode(duration, fps)}`
+            )}
           </span>
         </button>
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ComponentType } from "react";
+import { useContext, useEffect, useRef, type ComponentType } from "react";
 import gsap from "gsap";
 import type { AnimationConfig, ComponentKey } from "@/types/animation";
 import type { AnimationComponentProps } from "@/types/animation";
@@ -10,6 +10,7 @@ import { getStudioTemplate, isStudioTemplateKey } from "@/lib/studio/template-re
 import { speedOf, timelineTimeFor } from "@/lib/studio/timing";
 import { effectiveTiming } from "@/lib/studio/custom-animation";
 import { useCustomParams } from "./custom-params";
+import { MediaRuntimeContext } from "./MediaLayer";
 import type { ElementTiming } from "@/lib/studio/project-model";
 import { fontCss } from "@/lib/brand/fonts";
 import SandboxTimelineFrame from "./sandbox-frame";
@@ -69,6 +70,9 @@ export default function ControlledAnimation({
   const rootRef = useRef<HTMLDivElement | null>(null);
   // Animation sur mesure : images converties pour le bac à sable + minutage de la liste.
   const customParams = useCustomParams(config, custom);
+  // Lecture dans le Studio (pas l'export) : images légères, sans mesure des boîtes.
+  const mediaRuntime = useContext(MediaRuntimeContext);
+  const playbackLight = mediaRuntime.playing && !mediaRuntime.deterministic && !preview;
   const timelineRef = useRef<gsap.core.Timeline | null>(null);
   // Dernières valeurs de lecture : une timeline reconstruite (texte, police…)
   // se repositionne immédiatement au bon instant au lieu de rester à 0.
@@ -155,6 +159,7 @@ export default function ControlledAnimation({
         >
           <SandboxTimelineFrame
             preview={preview}
+            light={playbackLight}
             hideOverlay={renderStage}
             /* STUDIO/RENDU : mode doc (srcdoc) — les iframes opaques servies
              * par URL sont ÉTRANGLÉES par Chromium (acks ~2.5 s) ; en srcdoc

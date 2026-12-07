@@ -148,7 +148,10 @@ export default function SandboxTimelineFrame({
   onIncompatible,
   onFrame,
   backgroundColor = "transparent",
+  light = false,
 }: {
+  /** Lecture en cours dans le Studio : images sans mesure des boîtes (plus légères). */
+  light?: boolean;
   /** Mode ROUTE (défaut studio/fiches/rendu) : code servi par /sandbox/<id>
    * avec CSP par EN-TÊTE (Chromium ignore l'attribut csp des iframes). */
   sourceTemplate?: { templateId: string; version?: number };
@@ -257,7 +260,7 @@ export default function SandboxTimelineFrame({
 
   /* SEEK + ACK : envoi + promesse partagée + journal des échecs. */
   const seekNow = useCallback(
-    (t: number, fromIncompatible = runtimeIncompatible) => {
+    (t: number, fromIncompatible = runtimeIncompatible, lightFrame = false) => {
       const win = iframeRef.current?.contentWindow;
       if (!win) return;
       if (fromIncompatible) return; // jamais de faux ACK
@@ -277,7 +280,7 @@ export default function SandboxTimelineFrame({
       }, 2500);
       const wrapped = wait.finally(() => pendingCodeWaits.delete(wrapped));
       pendingCodeWaits.add(wrapped);
-      win.postMessage({ type: "mgsi:seek", session: sessionId, t, id: seq }, "*");
+      win.postMessage(lightFrame ? { type: "mgsi:seek", session: sessionId, t, id: seq, light: true } : { type: "mgsi:seek", session: sessionId, t, id: seq }, "*");
     },
     [sessionId, runtimeIncompatible]
   );
@@ -479,6 +482,7 @@ export default function SandboxTimelineFrame({
             seq?: number;
             t?: number;
             degraded?: boolean;
+            light?: boolean;
             bbox?: unknown;
             parts?: unknown;
             mode?: string;
@@ -566,7 +570,8 @@ export default function SandboxTimelineFrame({
         // Boîte du contenu (sélection sur le canvas) : fractions du cadre, validées avant usage.
         const bb = data.bbox as { l?: unknown; t?: unknown; r?: unknown; b?: unknown } | null | undefined;
         const iframeEl = iframeRef.current;
-        if (iframeEl) {
+        // Image « légère » (lecture) : boîtes inchangées, remesurées à l'arrêt.
+        if (iframeEl && !data.light) {
           if (bb && [bb.l, bb.t, bb.r, bb.b].every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1)) {
             const next = `${bb.l},${bb.t},${bb.r},${bb.b}`;
             if (iframeEl.getAttribute("data-content-box") !== next) {
@@ -629,8 +634,18 @@ export default function SandboxTimelineFrame({
       queuedSeekRef.current = time;
       return;
     }
-    seekNow(time);
+    seekNow(time, runtimeIncompatible, light);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [time, doc, sessionId, quotaReached, runtimeIncompatible, seekNow]);
+
+  /* Fin de lecture : une image complète pour remesurer les boîtes (sélection, parties). */
+  useEffect(() => {
+    if (light) return;
+    const win = iframeRef.current?.contentWindow;
+    if (!win || quotaReached || runtimeIncompatible || !paramsSettledRef.current) return;
+    seekNow(currentTimeRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [light]);
 
   if (invalidFrame) {
     return (

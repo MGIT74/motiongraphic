@@ -206,6 +206,9 @@ const PRELUDE_V2_SOURCE = `
     Promise.resolve()
       .then(function () { return contract.renderAt(t, window.MGSI_CONFIG || {}); })
       .then(function () {
+        // Lecture (light) : pas de mesure des boîtes (lecture de mise en page forcée) ;
+        // elles ne servent qu'à la sélection, à l'arrêt.
+        if (data.light) { applyParts(); nextTick(function () { post({ type: "mgsi:frame", seq: data.id, t: t, light: true }); }); return; }
         nextTick(function () { post({ type: "mgsi:frame", seq: data.id, t: t, metrics: metrics, bbox: (applyParts(), measureBox()), parts: measureParts() }); });
       }, function (err) {
         metrics.errors++;

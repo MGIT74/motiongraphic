@@ -48,7 +48,7 @@ import {
   type CloudSaveState as CloudStateKind,
 } from "@/lib/studio/projects-supabase";
 import { useProjectHistory } from "@/lib/studio/history";
-import { useStudioClock } from "@/lib/studio/clock";
+import { LiveTime, useStudioClock } from "@/lib/studio/clock";
 import StudioTopBar from "./StudioTopBar";
 import StudioLeftPanel, { type LeftPanelTab } from "./StudioLeftPanel";
 import StudioCanvas from "./StudioCanvas";
@@ -361,14 +361,14 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
         e.preventDefault();
         const step = (e.shiftKey ? 1 : FRAME_SECONDS) * (e.key === "ArrowLeft" ? -1 : 1);
         setPlaying(false);
-        seek(Math.max(0, Math.min(duration - FRAME_SECONDS, time + step)));
+        seek(Math.max(0, Math.min(duration - FRAME_SECONDS, clock.store.get() + step)));
       } else if (e.key === "Escape") {
         setSelectedElementId(null);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, redo, playing, setPlaying, selectedElementId, seek, time, duration]);
+  }, [undo, redo, playing, setPlaying, selectedElementId, seek, clock.store, duration]);
 
   /* ------------------------------ navigation ------------------------------ */
   const offsets = sceneOffsets(project);
@@ -706,21 +706,25 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
   );
 
   const canvas = (
+    <LiveTime store={clock.store}>
+      {(liveTime) => (
     <StudioCanvas
       project={project}
-      time={time}
+      time={liveTime}
       playing={playing}
       sceneIndex={sceneIndex}
       selectedElementId={selectedElementId}
       onSelectElement={selectElement}
       onPatchElement={patchElement}
-      onDropTemplate={(templateKey) => addElementAt(templateKey, time)}
+      onDropTemplate={(templateKey) => addElementAt(templateKey, clock.store.get())}
       textEdit={textEdit}
       onTextEdit={setTextEdit}
       selectedPart={selectedPart}
       onSelectPart={(part) => setPartSel(part && selectedElementIdRef.current ? { id: selectedElementIdRef.current, part } : null)}
       compact={compact}
     />
+      )}
+    </LiveTime>
   );
 
   // fx : éléments de template, et calques dégroupés non liés (pas une animation sur mesure entière ni un groupe lié).
@@ -743,6 +747,7 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
     <StudioTimeline
       project={project}
       time={time}
+      timeStore={clock.store}
       duration={duration}
       sceneIndex={sceneIndex}
       selectedElementId={selectedElementId}
@@ -827,6 +832,7 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
         playing={playing}
         onTogglePlay={() => setPlaying(!playing)}
         time={time}
+        timeStore={clock.store}
         duration={duration}
         saveState={saveState}
         cloudState={cloudState}
@@ -858,8 +864,8 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
       />
 
       <MediaRuntimeContext.Provider value={{ urls: mediaUrls, deterministic: false, playing }}>
-      <SfxPlayer events={sfxEvents} time={time} playing={playing} />
-      <AudioTrack audio={project.audio} url={project.audio ? mediaUrls[project.audio.assetId] : undefined} time={time} playing={playing} projectDuration={duration} assetDuration={project.audio ? project.media.find((m) => m.id === project.audio?.assetId)?.duration : undefined} />
+      <LiveTime store={clock.store}>{(liveTime) => <SfxPlayer events={sfxEvents} time={liveTime} playing={playing} />}</LiveTime>
+      <LiveTime store={clock.store}>{(liveTime) => <AudioTrack audio={project.audio} url={project.audio ? mediaUrls[project.audio.assetId] : undefined} time={liveTime} playing={playing} projectDuration={duration} assetDuration={project.audio ? project.media.find((m) => m.id === project.audio?.assetId)?.duration : undefined} />}</LiveTime>
       {compact ? (
         <>
           <div className="flex min-h-0 flex-1 flex-col">
