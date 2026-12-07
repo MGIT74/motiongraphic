@@ -3,7 +3,7 @@ import { getStudioTemplate, isStudioTemplateKey, underlyingComponentKeyOf } from
 import { isSafeColor, isSafeLogoUrl, sanitizeConfig } from "@/lib/animations/config";
 import { isBrandFont } from "@/lib/brand/fonts";
 import type { AnimationConfig } from "@/types/animation";
-import { CUSTOM_CODE_KEY, sanitizeCustomAnimation, sanitizeFieldValues, sanitizePartOverrides, type CustomAnimation } from "@/lib/studio/custom-animation";
+import { CUSTOM_CODE_KEY, expandParts, sanitizeCustomAnimation, sanitizeFieldValues, sanitizePartOverrides, type CustomAnimation } from "@/lib/studio/custom-animation";
 
 /* ------------------------------------------------------------------ */
 
@@ -175,6 +175,8 @@ export interface StudioElement {
    * pris pendant l'obturation (angle 360° = une image). Aperçu et export.
    */
   motionBlur?: boolean;
+  /** Sons déclarés par une animation sur mesure : false = coupés (aperçu et export). */
+  sfx?: boolean;
   /** Élément média (kind = "media") : image/vidéo importée et son habillage. */
   media?: MediaOptions;
   /**
@@ -443,7 +445,14 @@ export function validateProject(input: unknown): StudioProject | null {
             ? {
                 ...sanitizeConfig(e.config, makeDefaultConfig()),
                 fields: sanitizeFieldValues((e.config as { fields?: unknown } | undefined)?.fields, custom.fields),
-                ...(custom.parts?.length ? { parts: sanitizePartOverrides((e.config as { parts?: unknown } | undefined)?.parts, custom.parts) } : {}),
+                ...(custom.parts?.length
+                  ? {
+                      parts: sanitizePartOverrides(
+                        (e.config as { parts?: unknown } | undefined)?.parts,
+                        expandParts(custom, sanitizeFieldValues((e.config as { fields?: unknown } | undefined)?.fields, custom.fields))
+                      ),
+                    }
+                  : {}),
               }
             : sanitizeConfig(e.config, makeDefaultConfig()),
           x: clampNumber(Number(e.x), 0, 100),
@@ -452,6 +461,7 @@ export function validateProject(input: unknown): StudioProject | null {
           ...(Number.isFinite(Number(e.rotation)) && Number(e.rotation) !== 0 ? { rotation: clampNumber(Number(e.rotation), -180, 180) } : {}),
           ...(e.hidden === true ? { hidden: true } : {}),
           ...(e.motionBlur === true && e.kind !== "media" ? { motionBlur: true } : {}),
+          ...(e.sfx === false ? { sfx: false } : {}),
           ...(ELEMENT_TIMINGS.includes(e.timing as ElementTiming) ? { timing: e.timing as ElementTiming } : {}),
           ...(media ? { media } : {}),
           ...(custom ? { custom } : {}),
@@ -747,7 +757,7 @@ export function ungroupCustomElement(project: StudioProject, elementId: string):
   const scenes = project.scenes.map((scene) => {
     const idx = scene.elements.findIndex((el) => el.id === elementId);
     const el = scene.elements[idx];
-    const parts = el?.custom?.parts ?? [];
+    const parts = el?.custom ? expandParts(el.custom, el.config.fields) : [];
     if (!el?.custom || el.custom.group || parts.length < 2) return scene;
     const groupId = uid();
     const baseOffset = el.custom.offset ?? 0;
@@ -889,7 +899,7 @@ export function regroupCustomElements(
     const base = members[0];
     const g = base.scale;
     const placement: NonNullable<AnimationConfig["parts"]> = {};
-    let fields: Record<string, string | number> = { ...(base.config.fields ?? {}) };
+    let fields: NonNullable<AnimationConfig["fields"]> = { ...(base.config.fields ?? {}) };
     for (const m of members) {
       const key = m.custom!.group!.part;
       const own = m.config.parts?.[key] ?? {};

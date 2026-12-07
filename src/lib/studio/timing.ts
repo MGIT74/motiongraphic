@@ -1,5 +1,8 @@
 import type { ElementTiming } from "./project-model";
 
+/** Vitesse d'un élément (config.speed), bornée à 0,1–20. */
+export const speedOf = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.min(20, Math.max(0.1, v)) : 1);
+
 /**
  * Convertit le temps local d'un élément (secondes depuis son début) en temps
  * de sa timeline GSAP, selon le mode de timing :

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "@/app/studio-fonts.css";
 import type { BrandKit, MediaAsset, ProjectAudio, ProjectFormat, SceneTransition, StudioElement } from "@/lib/studio/project-model";
 import type { StudioProject } from "@/lib/studio/project-model";
@@ -61,6 +61,8 @@ import ProjectsMenu from "./ProjectsMenu";
 import { MOBILE_TABS, MobileNav, MobileSheet, useCompactStudio, type MobileSheetId } from "./MobileSheet";
 import { ToastProvider, useToasts } from "./Toasts";
 import AudioTrack from "./AudioTrack";
+import SfxPlayer from "./SfxPlayer";
+import { projectSfxEvents } from "@/lib/studio/sfx";
 import { MediaRuntimeContext } from "./MediaLayer";
 
 /**
@@ -465,6 +467,8 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
     if (next) commit(next, "replace-template", `replace:${elementId}:${newTemplateKey}`);
   };
 
+  const sfxEvents = useMemo(() => projectSfxEvents(project), [project]);
+
   const patchElement = (elementId: string, patch: Partial<StudioElement>) => {
     const located = selection;
     if (!located || located.element.id !== elementId) return;
@@ -476,6 +480,11 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
       for (const sib of linkedSiblings(project, elementId)) {
         next = updateElement(next, located.scene.id, sib.id, (el) => ({ ...el, x: el.x + dx, y: el.y + dy }));
       }
+    }
+    // Animation qui s'allonge (élément ajouté à une liste) : la scène s'agrandit avec elle.
+    if (patch.duration !== undefined) {
+      const end = (patch.start ?? located.element.start) + patch.duration;
+      if (end > located.scene.duration + 1e-6) next = updateScene(next, located.scene.id, { duration: roundToFrame(end) });
     }
     commit(next, "update-element", `patch:${elementId}:${Object.keys(patch).join(",")}`);
   };
@@ -834,6 +843,7 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
       />
 
       <MediaRuntimeContext.Provider value={{ urls: mediaUrls, deterministic: false, playing }}>
+      <SfxPlayer events={sfxEvents} time={time} playing={playing} />
       <AudioTrack audio={project.audio} url={project.audio ? mediaUrls[project.audio.assetId] : undefined} time={time} playing={playing} projectDuration={duration} assetDuration={project.audio ? project.media.find((m) => m.id === project.audio?.assetId)?.duration : undefined} />
       {compact ? (
         <>

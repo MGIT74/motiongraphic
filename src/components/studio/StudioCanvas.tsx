@@ -1,5 +1,6 @@
 "use client";
 
+import { expandParts, partDisplayLabel } from "@/lib/studio/custom-animation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent as RPointerEvent } from "react";
 import { MousePointerClick, Play } from "lucide-react";
 import type { StudioElement, StudioProject } from "@/lib/studio/project-model";
@@ -620,7 +621,9 @@ function caretAt(layer: HTMLElement, x: number, y: number, pad = 14): number | n
 /** Parties d'une animation sur mesure : contour discret pour chacune, poignées sur celle sélectionnée. */
 function PartsOverlay({ element, boxes, selectedPart }: { element: StudioElement; boxes: PartBox[]; selectedPart: string | null }) {
   const handle = 10;
-  const labels = new Map((element.custom?.parts ?? []).map((p) => [p.key, p.label]));
+  const labels = new Map(
+    element.custom ? expandParts(element.custom, element.config.fields).map((p) => [p.key, partDisplayLabel(element.custom!, element.config.fields, p)]) : []
+  );
   return (
     <div
       className="pointer-events-none absolute inset-0 z-[98]"
