@@ -1,5 +1,6 @@
 "use client";
 
+import { blockTimeForContract } from "@/lib/studio/timing";
 import { useCallback, useMemo, useRef, useState, type DragEvent, type PointerEvent, type WheelEvent } from "react";
 import { AudioLines, Eye, EyeOff, Film, Image as ImageIcon, Magnet, Minus, Plus, Sparkles } from "lucide-react";
 import type { ProjectAudio, StudioElement, StudioProject } from "@/lib/studio/project-model";
@@ -39,17 +40,34 @@ interface SnapPoint {
   label?: string;
 }
 
-/** Instants (relatifs au début du bloc) des repères d'une animation sur mesure. */
-function blockCues(element: StudioElement): { t: number; label: string }[] {
+/**
+ * Instants (relatifs au début du bloc) des repères d'une animation sur mesure,
+ * en tenant compte de la vitesse, du mode d'adaptation et de la coupe du début.
+ */
+function blockCues(
+  element: StudioElement,
+  over?: { offset?: number; duration?: number }
+): { t: number; label: string; kind: "in" | "out" }[] {
   const c = element.custom;
   if (!c?.parts?.length) return [];
-  const offset = c.offset ?? 0;
+  const dur = over?.duration ?? element.duration;
+  const opts = {
+    total: c.duration,
+    outAt: c.outAt,
+    elementDuration: dur,
+    timing: element.timing,
+    speed: typeof element.config.speed === "number" && element.config.speed > 0 ? Math.min(20, Math.max(0.1, element.config.speed)) : 1,
+    offset: over?.offset ?? c.offset ?? 0,
+  };
   const own = c.group?.part;
-  const out: { t: number; label: string }[] = [];
+  const out: { t: number; label: string; kind: "in" | "out" }[] = [];
   for (const p of c.parts) {
     if (own && p.key !== own) continue;
-    if (p.in !== undefined && p.in - offset > 0.02 && p.in - offset < element.duration - 0.02) out.push({ t: p.in - offset, label: `${p.label} (entrée)` });
-    if (p.out !== undefined && p.out - offset > 0.02 && p.out - offset < element.duration - 0.02) out.push({ t: p.out - offset, label: `${p.label} (sortie)` });
+    for (const [v, kind] of [[p.in, "in"], [p.out, "out"]] as const) {
+      if (v === undefined) continue;
+      const t = blockTimeForContract(v, opts);
+      if (t !== null && t > 0.02 && t < dur - 0.02) out.push({ t, label: `${p.label} (${kind === "in" ? "entrée" : "sortie"})`, kind });
+    }
   }
   return out;
 }
@@ -478,15 +496,7 @@ export default function StudioTimeline({
         {element.custom?.parts?.length
           ? (() => {
               const offset = Math.max(0, (element.custom.offset ?? 0) + (active?.mode === "trim-start" ? start - element.start : 0));
-              const own = element.custom.group?.part;
-              const cues: { t: number; label: string; kind: "in" | "out" }[] = [];
-              for (const p of element.custom.parts) {
-                if (own && p.key !== own) continue;
-                if (p.in !== undefined) cues.push({ t: p.in - offset, label: `${p.label} — entrée`, kind: "in" });
-                if (p.out !== undefined) cues.push({ t: p.out - offset, label: `${p.label} — sortie`, kind: "out" });
-              }
-              return cues
-                .filter((c) => c.t > 0.02 && c.t < dur - 0.02)
+              return blockCues(element, { offset, duration: dur })
                 .map((c, i) => (
                   <span
                     key={i}

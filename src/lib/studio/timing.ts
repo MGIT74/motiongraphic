@@ -8,6 +8,38 @@ import type { ElementTiming } from "./project-model";
  * - hold    : entrée puis maintien figé, sans sortie.
  * `outAt` = position du label « out » (début de sortie) ; absent → natural.
  */
+/**
+ * Inverse de timelineTimeFor pour un repère : instant (s, depuis le début du bloc)
+ * où l'animation atteint l'instant `contractTime` du contrat. null si jamais atteint.
+ */
+export function blockTimeForContract(
+  contractTime: number,
+  opts: { total: number; outAt?: number; elementDuration: number; timing?: ElementTiming; speed?: number; offset?: number }
+): number | null {
+  const speed = opts.speed && opts.speed > 0 ? opts.speed : 1;
+  const offset = Math.max(0, opts.offset ?? 0);
+  const D = Math.max(0, opts.elementDuration);
+  const total = Math.max(0, opts.total);
+  const c = contractTime;
+  if (c < offset) return null;
+  const outAt = opts.outAt;
+  const timing = opts.timing ?? "natural";
+  const shifted = D + offset / speed;
+  let t: number;
+  if (timing === "natural" || outAt === undefined || !Number.isFinite(outAt) || outAt <= 0 || outAt >= total) {
+    t = c / speed;
+  } else if (timing === "hold") {
+    if (c > outAt) return null;
+    t = c / speed;
+  } else {
+    const introLen = outAt / speed, exitLen = (total - outAt) / speed;
+    if (introLen + exitLen > shifted) t = total > 0 ? (c / total) * shifted : 0;
+    else t = c <= outAt ? c / speed : shifted - exitLen + (c - outAt) / speed;
+  }
+  t -= offset / speed;
+  return t >= 0 && t <= D ? t : null;
+}
+
 export function timelineTimeFor(
   localTime: number,
   opts: { total: number; outAt?: number; elementDuration: number; timing?: ElementTiming; speed?: number }
