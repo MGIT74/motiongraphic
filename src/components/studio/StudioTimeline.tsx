@@ -1,6 +1,7 @@
 "use client";
 
 import { blockTimeForContract } from "@/lib/studio/timing";
+import { effectiveTiming, expandParts, partDisplayLabel } from "@/lib/studio/custom-animation";
 import { useCallback, useMemo, useRef, useState, type DragEvent, type PointerEvent, type WheelEvent } from "react";
 import { AudioLines, Eye, EyeOff, Film, Image as ImageIcon, Magnet, Minus, Plus, Sparkles } from "lucide-react";
 import type { ProjectAudio, StudioElement, StudioProject } from "@/lib/studio/project-model";
@@ -62,9 +63,10 @@ function blockCues(
   const c = element.custom;
   if (!c?.parts?.length) return [];
   const dur = over?.duration ?? element.duration;
+  const eff = effectiveTiming(c, element.config.fields);
   const opts = {
-    total: c.duration,
-    outAt: c.outAt,
+    total: eff.duration,
+    outAt: eff.outAt,
     elementDuration: dur,
     timing: element.timing,
     speed: typeof element.config.speed === "number" && element.config.speed > 0 ? Math.min(20, Math.max(0.1, element.config.speed)) : 1,
@@ -72,12 +74,12 @@ function blockCues(
   };
   const own = c.group?.part;
   const out: { t: number; label: string; kind: "in" | "out" }[] = [];
-  for (const p of c.parts) {
+  for (const p of expandParts(c, element.config.fields)) {
     if (own && p.key !== own) continue;
     for (const [v, kind] of [[p.in, "in"], [p.out, "out"]] as const) {
       if (v === undefined) continue;
       const t = blockTimeForContract(v, opts);
-      if (t !== null && t > 0.02 && t < dur - 0.02) out.push({ t, label: `${p.label} (${kind === "in" ? "entrée" : "sortie"})`, kind });
+      if (t !== null && t > 0.02 && t < dur - 0.02) out.push({ t, label: `${partDisplayLabel(c, element.config.fields, p)} (${kind === "in" ? "entrée" : "sortie"})`, kind });
     }
   }
   return out;

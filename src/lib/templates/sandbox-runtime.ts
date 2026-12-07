@@ -10,6 +10,7 @@
  * bloqués), et le sandbox attr `allow-scripts` sans `allow-same-origin`
  * garantit l'origine opaque (cookies/stockage/DOM parent inaccessibles).
  */
+import { CUSTOM_ICONS } from "@/lib/studio/custom-icons";
 
 export interface SandboxParams {
   text: string;
@@ -32,6 +33,9 @@ export const SANDBOX_CSP_META =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; worker-src 'none'; form-action 'none'; media-src 'none'; object-src 'none'; child-src 'none'; base-uri 'none'";
 
 /** Prelude v2 : neutralisation + SEEK/ACK (sans balise script : l'hôte emball). */
+/** Icônes intégrées (réglages « icon ») : window.MGS_ICONS[clé] = tracé SVG 24×24 en currentColor. */
+const ICONS_JSON = JSON.stringify(Object.fromEntries(Object.entries(CUSTOM_ICONS).map(([k, v]) => [k, v.svg]))).replace(/</g, "\\u003c");
+
 const PRELUDE_V2_SOURCE = `
 (function () {
   "use strict";
@@ -290,7 +294,7 @@ export function buildSandboxDocumentV2(
     // <meta http-equiv> EST appliquée. (La route l'ajoute aussi en en-tête.)
     `<meta http-equiv="Content-Security-Policy" content="${SANDBOX_CSP_META}">`,
     "<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent}*{box-sizing:border-box}</style>",
-    "<script>window.__MGS_SESSION__ = " + sessionJson + ";</script>",
+    "<script>window.__MGS_SESSION__ = " + sessionJson + ";window.MGS_ICONS = " + ICONS_JSON + ";</script>",
     params ? "<script>window.MGSI_CONFIG = " + paramsJson + ";</script>" : "",
     "<script>" + PRELUDE_V2_SOURCE.replace(/<\/script/gi, "<\\/script") + "</script>",
     "</head><body>",

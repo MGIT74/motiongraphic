@@ -7,7 +7,9 @@ import type { AnimationComponentProps } from "@/types/animation";
 import { ANIMATION_BUILDERS, type AnimationBuilder } from "@/lib/animations/builders";
 import { baseEngineKeyOf } from "@/lib/studio/project-model";
 import { getStudioTemplate, isStudioTemplateKey } from "@/lib/studio/template-registry";
-import { timelineTimeFor } from "@/lib/studio/timing";
+import { speedOf, timelineTimeFor } from "@/lib/studio/timing";
+import { effectiveTiming } from "@/lib/studio/custom-animation";
+import { useCustomParams } from "./custom-params";
 import type { ElementTiming } from "@/lib/studio/project-model";
 import { fontCss } from "@/lib/brand/fonts";
 import SandboxTimelineFrame from "./sandbox-frame";
@@ -20,7 +22,6 @@ import { LogoReveal01Frame } from "@/components/animations/LogoReveal01";
 import MinimalSaaSUIShowcase01 from "@/components/animations/MinimalSaaSUIShowcase01";
 
 /** Vitesse d'un calque (1 par défaut, bornée à 0,1–20). */
-const speedOf = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.min(20, Math.max(0.1, v)) : 1);
 
 const STUDIO_FRAMES: Record<ComponentKey, ComponentType<AnimationComponentProps>> = {
   "kinetic-type-01": KineticTypography01Frame,
@@ -66,6 +67,8 @@ export default function ControlledAnimation({
   renderStage?: boolean;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  // Animation sur mesure : images converties pour le bac à sable + minutage de la liste.
+  const customParams = useCustomParams(config, custom);
   const timelineRef = useRef<gsap.core.Timeline | null>(null);
   // Dernières valeurs de lecture : une timeline reconstruite (texte, police…)
   // se repositionne immédiatement au bon instant au lieu de rester à 0.
@@ -130,8 +133,9 @@ export default function ControlledAnimation({
       // Templates « code » : le moteur du Studio est maître du temps via le
       // contrat déterministe (SEEK) ; le code est servi par /sandbox/<id>
       // (CSP par en-tête HTTP).
+      const eff = custom ? effectiveTiming(custom, config.fields) : null;
       const sandboxMeta = (custom
-        ? { sandboxCode: custom.code, timeDriven: true, sandboxContract: { duration: custom.duration, outAt: custom.outAt } }
+        ? { sandboxCode: custom.code, timeDriven: true, sandboxContract: { duration: eff!.duration, outAt: eff!.outAt } }
         : studioMeta) as
         | {
             sandboxCode?: string;
@@ -156,7 +160,7 @@ export default function ControlledAnimation({
              * par URL sont ÉTRANGLÉES par Chromium (acks ~2.5 s) ; en srcdoc
              * les acks sont immédiats et la CSP reste réelle (via <meta>). */
             code={(sandboxCode ?? "") + ""}
-            params={config as import("@/components/studio/sandbox-frame").SandboxParams}
+            params={(custom ? customParams : config) as import("@/components/studio/sandbox-frame").SandboxParams}
             /* Calque coupé au début (dégroupé au repère) : on décale le temps du contrat.
              * Vitesse : le contrat avance `speed` fois plus vite ; l'offset est en temps du contrat. */
             time={timelineTimeFor(localTime + (custom?.offset ?? 0) / speedOf(config.speed), {

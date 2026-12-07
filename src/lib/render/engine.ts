@@ -7,6 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import type { Browser } from "playwright-core";
 import { renderStageSize } from "./stage-size";
+import { projectSfxEvents, sfxPath } from "@/lib/studio/sfx";
+import type { SfxKey } from "@/lib/studio/custom-animation";
 import { adminSupabase, loadStoredProject } from "./server-projects";
 import { signRenderToken } from "./token";
 import { projectDuration } from "@/lib/studio/project-model";
@@ -344,29 +346,59 @@ async function uploadToStorage(job: RenderJob, file: string): Promise<string | u
  */
 async function prepareAudio(project: import("@/lib/studio/project-model").StudioProject, dir: string, jobId: string) {
   const none = { inputs: [] as string[], filter: "", map: [] as string[], codec: [] as string[] };
+  const inputs: string[] = [];
+  const chains: string[] = [];
+  const labels: string[] = [];
+  let index = 1; // entrée 0 = images
+
+  // Musique du projet.
   const audio = project.audio;
   const asset = audio ? project.media.find((m) => m.id === audio.assetId && m.kind === "audio") : undefined;
-  if (!audio || audio.muted || !asset) return none;
-  const file = path.join(dir, `${jobId}-audio`);
-  try {
-    await downloadMedia(asset.storagePath, file);
-  } catch {
-    return none; // musique indisponible : la vidéo est rendue sans son
+  if (audio && !audio.muted && asset) {
+    const file = path.join(dir, `${jobId}-audio`);
+    const ok = await downloadMedia(asset.storagePath, file).then(() => true, () => false); // indisponible : sans musique
+    if (ok) {
+      const total = projectDuration(project);
+      const span = Math.max(0.1, total - audio.start);
+      const available = asset.duration ? Math.max(0.1, asset.duration - audio.trimStart) : span;
+      const len = Math.min(span, available, audio.length ?? Infinity);
+      const fadeOut = Math.min(audio.fadeOut, len);
+      const delayMs = Math.round(audio.start * 1000);
+      inputs.push("-ss", audio.trimStart.toFixed(3), "-i", file);
+      chains.push(
+        `[${index}:a]atrim=0:${len.toFixed(3)},asetpts=N/SR/TB` +
+          (audio.fadeIn > 0 ? `,afade=t=in:st=0:d=${audio.fadeIn.toFixed(3)}` : "") +
+          (fadeOut > 0 ? `,afade=t=out:st=${Math.max(0, len - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}` : "") +
+          `,volume=${audio.volume.toFixed(3)},adelay=${delayMs}|${delayMs}[m]`
+      );
+      labels.push("[m]");
+      index += 1;
+    }
   }
-  const total = projectDuration(project);
-  const span = Math.max(0.1, total - audio.start);
-  const available = asset.duration ? Math.max(0.1, asset.duration - audio.trimStart) : span;
-  const len = Math.min(span, available, audio.length ?? Infinity);
-  const fadeOut = Math.min(audio.fadeOut, len);
-  const delayMs = Math.round(audio.start * 1000);
-  const filter =
-    `;[1:a]atrim=0:${len.toFixed(3)},asetpts=N/SR/TB` +
-    (audio.fadeIn > 0 ? `,afade=t=in:st=0:d=${audio.fadeIn.toFixed(3)}` : "") +
-    (fadeOut > 0 ? `,afade=t=out:st=${Math.max(0, len - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}` : "") +
-    `,volume=${audio.volume.toFixed(3)},adelay=${delayMs}|${delayMs},apad[a]`;
+
+  // Sons des animations (un « ding » par notification…) : un fichier par son, dupliqué à chaque instant.
+  const events = projectSfxEvents(project).filter((e) => e.t < projectDuration(project));
+  const bySound = new Map<SfxKey, number[]>();
+  for (const e of events) bySound.set(e.sound, [...(bySound.get(e.sound) ?? []), e.t]);
+  for (const [sound, times] of bySound) {
+    const file = path.join(process.cwd(), "public", sfxPath(sound));
+    if (!existsSync(file)) continue;
+    inputs.push("-i", file);
+    const outs = times.map((_, k) => `[s${index}_${k}]`);
+    chains.push(`[${index}:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=0.9,asplit=${times.length}${outs.join("")}`);
+    times.forEach((t, k) => {
+      const ms = Math.max(0, Math.round(t * 1000));
+      chains.push(`${outs[k]}adelay=${ms}|${ms}[d${index}_${k}]`);
+      labels.push(`[d${index}_${k}]`);
+    });
+    index += 1;
+  }
+
+  if (!labels.length) return none;
+  const mix = labels.length === 1 ? `${labels[0]}apad[a]` : `${labels.join("")}amix=inputs=${labels.length}:duration=longest:normalize=0,alimiter=limit=0.95,apad[a]`;
   return {
-    inputs: ["-ss", audio.trimStart.toFixed(3), "-i", file],
-    filter,
+    inputs,
+    filter: ";" + [...chains, mix].join(";"),
     map: ["-map", "[a]"],
     codec: ["-c:a", "aac", "-b:a", "192k"],
   };

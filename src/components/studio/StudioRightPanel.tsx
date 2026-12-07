@@ -8,7 +8,10 @@ import { remapCharColors } from "@/lib/animations/char-colors";
 import { BRAND_FONTS } from "@/lib/brand/fonts";
 import { supportsFontSize } from "@/lib/studio/typography";
 import type { ElementTiming, MediaOptions, StudioElement, StudioProject, StudioScene } from "@/lib/studio/project-model";
-import { customLayerFxSource } from "@/lib/studio/project-model";
+import { customLayerFxSource, roundToFrame, type MediaAsset } from "@/lib/studio/project-model";
+import { effectiveTiming, expandParts, partDisplayLabel, SFX_LABELS, type CustomField, type ListItem } from "@/lib/studio/custom-animation";
+import { speedOf } from "@/lib/studio/timing";
+import { IconPicker, ImagePicker, ListEditor } from "@/components/studio/CustomFieldEditors";
 import { getStudioTemplate, isNumbersOnly, templatesForKind } from "@/lib/studio/template-registry";
 import LoopingDemoFrame from "@/components/studio/LoopingDemoFrame";
 import type { ComponentKey } from "@/types/animation";
@@ -85,7 +88,7 @@ export default function StudioRightPanel({
         </div>
       ) : (
         <>
-          <ElementProperties selection={selection} onPatchElement={onPatchElement} onDeleteElement={onDeleteElement} onMoveLayer={onMoveLayer} fxOpen={fxOpen} onToggleFx={onToggleFx} onSelectElement={onSelectElement} letterRange={letterRange} selectedPart={selectedPart} onSelectPart={onSelectPart} onUngroup={onUngroup} onRegroup={onRegroup} onLinkGroup={onLinkGroup} />
+          <ElementProperties selection={selection} onPatchElement={onPatchElement} onDeleteElement={onDeleteElement} onMoveLayer={onMoveLayer} fxOpen={fxOpen} onToggleFx={onToggleFx} onSelectElement={onSelectElement} letterRange={letterRange} selectedPart={selectedPart} onSelectPart={onSelectPart} onUngroup={onUngroup} onRegroup={onRegroup} onLinkGroup={onLinkGroup} media={project.media} />
           {variant === "sheet" && fxOpen && selection.element.kind !== "media" ? (
             <CompatibleStyles
               element={selection.element}
@@ -119,7 +122,9 @@ function ElementProperties({
   onUngroup,
   onRegroup,
   onLinkGroup,
+  media,
 }: {
+  media: MediaAsset[];
   letterRange: [number, number] | null;
   selectedPart?: string | null;
   onSelectPart?: (part: string | null) => void;
@@ -153,6 +158,18 @@ function ElementProperties({
     "h-9 w-full rounded-lg border border-line bg-background px-2.5 text-xs text-ink transition-colors focus:border-accent/60 focus:outline-none";
   const labelCls = "mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted";
   const patchConfig = (p: Partial<StudioElement["config"]>) => onPatchElement(element.id, { config: { ...config, ...p } });
+  // Réglages d'une animation sur mesure : une liste qui s'allonge allonge aussi le bloc
+  // (l'écart à la durée naturelle — maintien choisi par l'utilisateur — est conservé).
+  const patchFields = (fields: NonNullable<StudioElement["config"]["fields"]>) => {
+    const patch: Partial<StudioElement> = { config: { ...config, fields } };
+    const custom = element.custom;
+    if (custom?.auto) {
+      const before = effectiveTiming(custom, config.fields).duration;
+      const after = effectiveTiming(custom, fields).duration;
+      if (Math.abs(after - before) > 1e-6) patch.duration = roundToFrame(Math.max(0.2, element.duration + (after - before) / speedOf(config.speed)));
+    }
+    onPatchElement(element.id, patch);
+  };
   const transparent = config.backgroundColor === "transparent";
   const letterColors = !isMedia && supportsLetterColors(element.templateKey);
 
@@ -220,6 +237,9 @@ function ElementProperties({
                 onRegroup={onRegroup}
                 onLinkGroup={onLinkGroup}
                 patchConfig={patchConfig}
+                patchFields={patchFields}
+                media={media}
+                onToggleSfx={() => onPatchElement(element.id, { sfx: element.sfx === false })}
                 labelCls={labelCls}
                 inputCls={inputCls}
               />
@@ -528,6 +548,9 @@ function CustomAnimationSettings({
   onRegroup,
   onLinkGroup,
   patchConfig,
+  patchFields,
+  media,
+  onToggleSfx,
   labelCls,
   inputCls,
 }: {
@@ -538,22 +561,37 @@ function CustomAnimationSettings({
   onRegroup?: (elementId: string) => void;
   onLinkGroup?: (elementId: string, linked: boolean) => void;
   patchConfig: (p: Partial<StudioElement["config"]>) => void;
+  patchFields: (fields: NonNullable<StudioElement["config"]["fields"]>) => void;
+  media: MediaAsset[];
+  onToggleSfx: () => void;
   labelCls: string;
   inputCls: string;
 }) {
   const custom = element.custom;
   const config = element.config;
   if (!custom) return null;
+  const values = config.fields ?? {};
   const grouped = custom.group ?? null;
-  const parts = grouped ? [] : (custom.parts ?? []);
+  // Parties réelles (une par élément de liste), nommées d'après leur texte principal.
+  const parts = grouped ? [] : expandParts(custom, values).map((p) => ({ ...p, label: partDisplayLabel(custom, values, p) }));
   const part = parts.find((p) => p.key === selectedPart) ?? null;
-  // Partie choisie : ses réglages ; sinon les réglages généraux (sans partie) puis ceux de chaque partie.
-  // Calque dégroupé : uniquement les réglages de sa partie (et les réglages généraux).
-  const fields = grouped
-    ? custom.fields.filter((f) => !f.part || f.part === grouped.part)
-    : part
-      ? custom.fields.filter((f) => f.part === part.key)
-      : custom.fields;
+  // Élément de liste ciblé (partie choisie, ou calque dégroupé d'un élément de liste).
+  const listTarget = (() => {
+    const key = part?.list ? part.key : grouped?.part;
+    const base = key ? (custom.parts ?? []).find((p) => p.list && key.startsWith(p.key + "_")) : undefined;
+    if (!key || !base?.list) return null;
+    const field = custom.fields.find((f) => f.key === base.list && f.type === "list");
+    const id = key.slice(base.key.length + 1);
+    return field ? { field, id } : null;
+  })();
+  const basePart = grouped ? null : part;
+  const fields = listTarget
+    ? []
+    : grouped
+      ? custom.fields.filter((f) => !f.part || f.part === grouped.part)
+      : basePart
+        ? custom.fields.filter((f) => f.part === basePart.key)
+        : custom.fields;
   const o = part ? (config.parts?.[part.key] ?? {}) : {};
   const setPart = (next: Record<string, unknown>) => {
     if (!part) return;
@@ -567,12 +605,13 @@ function CustomAnimationSettings({
     patchConfig({ parts: rest });
   };
 
-  const fieldInput = (f: (typeof custom.fields)[number]) => {
-    const value = config.fields?.[f.key];
-    const set = (v: string | number) => patchConfig({ fields: { ...(config.fields ?? {}), [f.key]: v } });
+  const scalarInput = (f: CustomField, value: string | number | undefined, set: (v: string | number) => void, keyPrefix = "") => {
+    const k = keyPrefix + f.key;
+    if (f.type === "icon") return <IconPicker key={k} label={f.label} value={String(value ?? "")} onChange={set} />;
+    if (f.type === "image") return <ImagePicker key={k} label={f.label} value={String(value ?? "")} media={media} onChange={set} />;
     if (f.type === "color") {
       return (
-        <label key={f.key} className="flex items-center justify-between gap-2">
+        <label key={k} className="flex items-center justify-between gap-2">
           <span className="text-[11px] text-ink">{f.label}</span>
           <span className="relative h-7 w-16 overflow-hidden rounded-md border border-line">
             <input type="color" value={toValidHex(String(value ?? "#FFFFFF"))} onChange={(e) => set(e.target.value)} className="absolute inset-0 h-full w-full cursor-pointer" aria-label={f.label} />
@@ -584,16 +623,45 @@ function CustomAnimationSettings({
       const min = f.min ?? 0;
       const max = f.max ?? Math.max(100, Number(value ?? 0) * 2);
       return (
-        <SliderField key={f.key} id={`cf-${f.key}`} label={f.label} unit="" min={min} max={max} step={f.step ?? (max - min > 20 ? 1 : 0.1)} reset={Number(value ?? min)} value={Number(value ?? min)} onChange={(v) => set(Math.round(v * 100) / 100)} />
+        <SliderField key={k} id={`cf-${k}`} label={f.label} unit="" min={min} max={max} step={f.step ?? (max - min > 20 ? 1 : 0.1)} reset={Number(value ?? min)} value={Number(value ?? min)} onChange={(v) => set(Math.round(v * 100) / 100)} />
       );
     }
     return (
-      <label key={f.key} className="flex flex-col gap-1">
+      <label key={k} className="flex flex-col gap-1">
         <span className="text-[10px] font-medium uppercase tracking-wider text-muted">{f.label}</span>
         <input value={String(value ?? "")} onChange={(e) => set(e.target.value.slice(0, 300))} className={inputCls} aria-label={f.label} />
       </label>
     );
   };
+
+  const listItems = (f: CustomField): ListItem[] => (Array.isArray(values[f.key]) ? (values[f.key] as ListItem[]) : []);
+  const fieldInput = (f: CustomField) => {
+    if (f.type === "list") {
+      return (
+        <ListEditor
+          key={f.key}
+          field={f}
+          items={listItems(f)}
+          onChange={(items) => patchFields({ ...values, [f.key]: items })}
+          renderField={scalarInput}
+        />
+      );
+    }
+    const value = values[f.key];
+    return scalarInput(f, Array.isArray(value) ? undefined : value, (v) => patchFields({ ...values, [f.key]: v }));
+  };
+
+  // Sous-réglages de l'élément de liste ciblé.
+  const listItemInputs = listTarget
+    ? (() => {
+        const items = listItems(listTarget.field);
+        const item = items.find((x) => x._id === listTarget.id);
+        if (!item) return null;
+        return (listTarget.field.fields ?? []).map((sub) =>
+          scalarInput(sub, item[sub.key], (v) => patchFields({ ...values, [listTarget.field.key]: items.map((x) => (x._id === item._id ? ({ ...x, [sub.key]: v } as ListItem) : x)) }), `li-${item._id}-`)
+        );
+      })()
+    : null;
 
   const linked = !!custom.group?.linked;
   const groupButton =
@@ -621,7 +689,7 @@ function CustomAnimationSettings({
           </button>
         ) : null}
       </div>
-    ) : !grouped && (custom.parts?.length ?? 0) >= 2 && onUngroup ? (
+    ) : !grouped && parts.length >= 2 && onUngroup ? (
       <button
         type="button"
         onClick={() => onUngroup(element.id)}
@@ -632,9 +700,21 @@ function CustomAnimationSettings({
       </button>
     ) : null;
 
+  const hasSounds = !!custom.auto?.sound || (custom.sounds?.length ?? 0) > 0;
+  const soundName = custom.auto?.sound ? SFX_LABELS[custom.auto.sound as keyof typeof SFX_LABELS] : custom.sounds?.[0] ? SFX_LABELS[custom.sounds[0].sound] : "";
+  const sfxOn = element.sfx !== false;
+
   return (
     <div className="flex flex-col gap-2.5 rounded-xl border border-accent/30 bg-accent/5 p-2.5">
       {groupButton}
+      {hasSounds && !grouped ? (
+        <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-2">
+          <span className="text-[11px] text-ink">
+            Sons de l&apos;animation <span className="text-muted">· {soundName}</span>
+          </span>
+          <input type="checkbox" checked={sfxOn} onChange={onToggleSfx} className="h-4 w-4 cursor-pointer accent-[var(--color-accent,#007AFF)]" aria-label="Sons de l'animation" />
+        </label>
+      ) : null}
       {parts.length > 0 ? (
         <div>
           <p className={labelCls}>Éléments · cliquez sur la scène ou ici</p>
@@ -653,7 +733,7 @@ function CustomAnimationSettings({
                   key={p.key}
                   type="button"
                   onClick={() => onSelectPart?.(p.key)}
-                  className={`cursor-pointer rounded-md border px-2 py-1 text-[11px] ${part?.key === p.key ? "border-accent bg-accent/20 text-ink" : "border-line text-muted hover:text-ink"} ${hidden ? "line-through opacity-60" : ""}`}
+                  className={`max-w-full cursor-pointer truncate rounded-md border px-2 py-1 text-[11px] ${part?.key === p.key ? "border-accent bg-accent/20 text-ink" : "border-line text-muted hover:text-ink"} ${hidden ? "line-through opacity-60" : ""}`}
                 >
                   {p.label}
                 </button>
@@ -666,6 +746,7 @@ function CustomAnimationSettings({
       {part ? (
         <>
           <p className={labelCls + " !mb-0"}>{part.label}</p>
+          {listItemInputs}
           {fields.map(fieldInput)}
           <SliderField id={`pp-x-${part.key}`} label="Position X" unit="%" min={-100} max={100} step={0.5} reset={0} value={Math.round((o.dx ?? 0) * 1000) / 10} onChange={(v) => setPart({ dx: v / 100 })} />
           <SliderField id={`pp-y-${part.key}`} label="Position Y" unit="%" min={-100} max={100} step={0.5} reset={0} value={Math.round((o.dy ?? 0) * 1000) / 10} onChange={(v) => setPart({ dy: v / 100 })} />
@@ -680,20 +761,23 @@ function CustomAnimationSettings({
             </button>
           </div>
         </>
-      ) : fields.length > 0 ? (
+      ) : listItemInputs || fields.length > 0 ? (
         <>
           <p className={labelCls + " !mb-0"}>Réglages de l&apos;animation</p>
+          {listItemInputs}
           {/* Calque dégroupé : tous ses réglages (ceux de sa partie + généraux), sans titres de partie. */}
           {grouped ? fields.map(fieldInput) : fields.filter((f) => !f.part).map(fieldInput)}
-          {parts.map((p) => {
-            const own = fields.filter((f) => f.part === p.key);
-            return own.length ? (
-              <div key={p.key} className="flex flex-col gap-2 border-t border-line/60 pt-2">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">{p.label}</p>
-                {own.map(fieldInput)}
-              </div>
-            ) : null;
-          })}
+          {grouped
+            ? null
+            : parts.map((p) => {
+                const own = fields.filter((f) => f.part === p.key);
+                return own.length ? (
+                  <div key={p.key} className="flex flex-col gap-2 border-t border-line/60 pt-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">{p.label}</p>
+                    {own.map(fieldInput)}
+                  </div>
+                ) : null;
+              })}
         </>
       ) : null}
     </div>

@@ -8,7 +8,7 @@ import { customElementKind } from "@/lib/templates/custom-model";
 import { registerCustomStudioTemplates } from "./template-registry";
 import { publishedStudioCustomTemplates } from "@/lib/render/server-projects";
 import { isSafeColor } from "@/lib/animations/config";
-import { contractTimes, CUSTOM_CODE_KEY, customCodeProblems, sanitizeFieldValues, sanitizeFields, sanitizePartOverrides, sanitizeParts } from "./custom-animation";
+import { contractTimes, CUSTOM_CODE_KEY, customCodeProblems, effectiveTiming, expandParts, sanitizeCustomAnimation, sanitizeFieldValues, sanitizeFields, sanitizePartOverrides, sanitizeParts } from "./custom-animation";
 import { BRAND_FONTS, isBrandFont } from "@/lib/brand/fonts";
 import {
   addMediaAsset,
@@ -624,6 +624,10 @@ export const MCP_PROJECT_TOOLS = [
       "Aussi disponibles dans params : primaryColor, accentColor, fontCss (police choisie), fontSize, lineHeight, letterSpacing, wordSpacing, align. " +
       "PARTIES ÉDITABLES : marquez chaque élément visible (logo, titre, sous-titre, bouton, forme…) avec l'attribut data-part=\"<clé>\" sur un élément en display:block / inline-block / flex (pas un span inline), et déclarez-le dans `parts` ([{ key, label }]). Le client le sélectionne sur la scène et le déplace, redimensionne, tourne ou masque : le Studio applique ces réglages après chaque renderAt via les propriétés CSS translate / scale / rotate et visibility — ne les utilisez donc pas vous-même sur ces éléments (utilisez transform). Rattachez chaque réglage à sa partie avec `part`. " +
       "REPÈRES : donnez à chaque partie son instant d'entrée et de sortie (secondes du contrat) — `in` / `out` — dans `parts` ET dans le contrat lui-même (`window.__MGS_TIMELINE__ = { duration, outAt, parts: [{ key: \"title\", label: \"Titre\", in: 0.9, out: 3.4 }], renderAt… }`). Le Studio les affiche comme repères sur la timeline et, au dégroupage, fait commencer chaque calque à l'entrée de sa partie. " +
+      "TYPES DE RÉGLAGES : text, color, number, icon (valeur = clé d'une icône intégrée : message, mail, card, bell, calendar, check, star, heart, cart, play, video, camera, music, phone, user, chart, sparkles, download, globe, motiongraphic ; tracé SVG 24×24 en currentColor dans window.MGS_ICONS[clé]), image (valeur \"media:<asset_id>\" ou \"\" ; arrive dans params.fields en URL data: prête pour <img src> ou background-image ; le client choisit l'image dans ses Médias), list (éléments répétables : `fields` = sous-réglages, `itemLabel`, `maxItems` ; valeur = tableau d'objets avec un `_id` court unique, ex. [{ _id: \"n1\", title: \"…\" }] ; le client ajoute, duplique, supprime et réordonne les éléments). " +
+      "LISTES : pour une partie répétée, déclarez `{ key: \"card\", label: \"Notification\", list: \"notifs\" }` et marquez chaque élément data-part=\"card_\" + item._id. " +
+      "MINUTAGE AUTOMATIQUE : dans le contrat, `auto: { list: \"notifs\", lead: 0.3, step: 0.9, stepField: \"interval\", tail: 2.4, exit: 0.6, sound: \"notification\" }` — le 1er élément entre à lead, puis un toutes les step s (ou la valeur du réglage number stepField), la durée = lead + (n−1)·step + tail, la sortie commence à durée − exit. Le Studio allonge le bloc tout seul et met les repères à jour ; params.auto = { lead, step, count, duration, outAt } : utilisez-le dans renderAt (et pas this.outAt). " +
+      "SONS : `sound` dans auto (un son à l'entrée de chaque élément, `soundDelay` en s) et/ou `sounds: [{ at: 1.2, sound: \"whoosh\" }]` dans le contrat ; sons intégrés : notification, pop, whoosh, click, success. Joués dans le Studio et mixés à l'export. " +
       "Vérifiez le résultat avec preview_frame.",
     inputSchema: {
       type: "object",
@@ -636,11 +640,11 @@ export const MCP_PROJECT_TOOLS = [
         parts: {
           type: "array",
           description: "Parties éditables sur la scène : [{ key, label, in?, out? }] — une par élément marqué data-part ; in/out = repères d'entrée/sortie (s).",
-          items: { type: "object", required: ["key", "label"], properties: { key: { type: "string" }, label: { type: "string" }, in: { type: "number" }, out: { type: "number" } } },
+          items: { type: "object", required: ["key", "label"], properties: { key: { type: "string" }, label: { type: "string" }, in: { type: "number" }, out: { type: "number" }, list: { type: "string", description: "Partie répétée : une par élément de cette liste." } } },
         },
         fields: {
           type: "array",
-          description: "Réglages éditables : [{ key, label, type: text|color|number, value, part?, min?, max?, step? }].",
+          description: "Réglages éditables : [{ key, label, type: text|color|number|icon|image|list, value, part?, min?, max?, step?, fields? (liste), itemLabel?, maxItems? }].",
           items: {
             type: "object",
             required: ["key", "type", "value"],
@@ -648,11 +652,14 @@ export const MCP_PROJECT_TOOLS = [
               key: { type: "string" },
               label: { type: "string" },
               part: { type: "string", description: "Clé de la partie à laquelle appartient ce réglage." },
-              type: { type: "string", enum: ["text", "color", "number"] },
+              type: { type: "string", enum: ["text", "color", "number", "icon", "image", "list"] },
               value: {},
               min: { type: "number" },
               max: { type: "number" },
               step: { type: "number" },
+              fields: { type: "array", description: "Liste : sous-réglages de chaque élément (text, color, number, icon, image).", items: { type: "object" } },
+              itemLabel: { type: "string", description: "Liste : nom d'un élément (ex. Notification)." },
+              maxItems: { type: "number", description: "Liste : nombre maximal d'éléments (défaut 20)." },
             },
           },
         },
@@ -680,7 +687,9 @@ export const MCP_PROJECT_TOOLS = [
       const fields = sanitizeFields(input.fields);
       const parts = sanitizeParts(input.parts);
       const values = sanitizeFieldValues(Object.fromEntries((Array.isArray(input.fields) ? input.fields : []).map((f) => [(f as { key?: string }).key, (f as { value?: unknown }).value])), fields);
-      const times = contractTimes(code);
+      const custom = sanitizeCustomAnimation({ code, fields: input.fields, parts: input.parts, auto: input.auto, sounds: input.sounds });
+      if (!custom) throw new McpToolError("Animation refusée.");
+      const times = effectiveTiming(custom, values);
       const label = typeof input.label === "string" && input.label.trim() ? input.label.trim().slice(0, 60) : "Animation sur mesure";
       const base = brandedConfig({ ...makeDefaultConfig(), text: label, duration: times.duration, backgroundColor: "transparent" }, "text", project.brand);
       const element = {
@@ -693,7 +702,7 @@ export const MCP_PROJECT_TOOLS = [
           scale: optNumber(input, "scale"),
           label,
         }),
-        custom: { code, ...times, fields, ...(parts.length ? { parts } : {}) },
+        custom,
       };
       const next = {
         ...project,
@@ -735,7 +744,8 @@ export const MCP_PROJECT_TOOLS = [
       if (typeof input.code === "string") {
         const problems = customCodeProblems(input.code);
         if (problems.length) throw new McpToolError(`Code refusé : ${problems.join(" ")}`);
-        custom = { ...custom, code: input.code, ...contractTimes(input.code) };
+        // Minutage automatique et sons : relus dans le nouveau contrat.
+        custom = { ...custom, code: input.code, ...contractTimes(input.code), auto: undefined, sounds: undefined };
       }
       let newDefaults: Record<string, unknown> = {};
       if (Array.isArray(input.fields)) {
@@ -747,14 +757,16 @@ export const MCP_PROJECT_TOOLS = [
         custom = { ...custom, ...(parts.length ? { parts } : { parts: undefined }) };
       }
       const merged = { ...newDefaults, ...(element.config.fields ?? {}), ...((input.values as Record<string, unknown> | undefined) ?? {}) };
+      custom = sanitizeCustomAnimation(custom) ?? custom;
+      const fieldValuesForMcp = sanitizeFieldValues(merged, custom.fields);
       const updated = {
         ...element,
         custom,
         ...(typeof input.label === "string" && input.label.trim() ? { label: input.label.trim().slice(0, 60) } : {}),
         config: {
           ...element.config,
-          fields: sanitizeFieldValues(merged, custom.fields),
-          parts: sanitizePartOverrides(element.config.parts, custom.parts ?? []),
+          fields: fieldValuesForMcp,
+          parts: sanitizePartOverrides(element.config.parts, expandParts(custom, fieldValuesForMcp)),
         },
       };
       const next = {
@@ -783,6 +795,7 @@ export const MCP_PROJECT_TOOLS = [
         scale: { type: "number" },
         rotation: { type: "number", description: "Rotation en degrés (-180 à 180)." },
         motion_blur: { type: "boolean", description: "Flou de mouvement (comme After Effects) : true active, false désactive. Pas pour les médias." },
+        sfx: { type: "boolean", description: "Sons déclarés par une animation sur mesure (auto.sound / sounds) : false les coupe, true les réactive." },
         text: { type: "string" },
         ...STYLE_PROPERTIES,
         ...MEDIA_PROPERTIES,
@@ -821,6 +834,8 @@ export const MCP_PROJECT_TOOLS = [
         if (timing) patched.timing = timing;
         if (input.motion_blur === true && patched.kind !== "media") patched.motionBlur = true;
         if (input.motion_blur === false) delete patched.motionBlur;
+        if (input.sfx === false) patched.sfx = false;
+        if (input.sfx === true) delete patched.sfx;
         return patched;
       });
       const layer = input.layer;
