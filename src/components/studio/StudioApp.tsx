@@ -62,6 +62,7 @@ import { MOBILE_TABS, MobileNav, MobileSheet, useCompactStudio, type MobileSheet
 import { ToastProvider, useToasts } from "./Toasts";
 import AudioTrack from "./AudioTrack";
 import SfxPlayer from "./SfxPlayer";
+import { isPresetKey, makePresetElement } from "@/lib/studio/custom-presets";
 import { projectSfxEvents } from "@/lib/studio/sfx";
 import { MediaRuntimeContext } from "./MediaLayer";
 
@@ -401,14 +402,15 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
 
   /* ---------------------------- éléments --------------------------------- */
   const addElement = (sceneIndexAt: number, templateKey: string) => {
-    const template = getStudioTemplate(templateKey);
-    if (!template) return;
     const scene = project.scenes[sceneIndexAt];
     if (!scene) return;
     let start = 0;
     scene.elements.forEach((el) => {
       start = Math.max(start, el.start + el.duration);
     });
+    if (isPresetKey(templateKey)) return addPreset(templateKey, sceneIndexAt, start);
+    const template = getStudioTemplate(templateKey);
+    if (!template) return;
     // Logique calques : dans une scène qui a déjà du contenu, le nouvel élément est sans fond (superposable).
     const baseConfig = brandedConfig({ ...template.defaultConfig }, template.elementKind, project.brand);
     if (scene.elements.length > 0 || !!(template as { sandboxCode?: string }).sandboxCode) baseConfig.backgroundColor = "transparent";
@@ -429,12 +431,25 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
   };
 
   /** Template déposé à l'instant global `at` (timeline ou aperçu) : dans la scène visée, à cet instant. */
+  /** Template « animation sur mesure » (préréglage) : élément complet, réglages et sons compris. */
+  const addPreset = (templateKey: string, idx: number, start: number) => {
+    const scene = project.scenes[idx];
+    const element = scene ? makePresetElement(templateKey, project.brand, { start }) : null;
+    if (!scene || !element) return;
+    let next = appendElement(project, scene.id, element);
+    if (start + element.duration > scene.duration) next = updateScene(next, scene.id, { duration: roundToFrame(start + element.duration) });
+    commit(next, "add-element");
+    setSelectedElementId(element.id);
+    seek(offsets[idx] + start + Math.min(1, element.duration / 2));
+  };
+
   const addElementAt = (templateKey: string, at: number) => {
-    const template = getStudioTemplate(templateKey);
-    if (!template) return;
     const idx = Math.max(0, Math.min(project.scenes.length - 1, sceneIndexAtTime(project, at)));
     const scene = project.scenes[idx];
     const start = roundToFrame(Math.max(0, Math.min(scene.duration - 0.5, at - offsets[idx])));
+    if (isPresetKey(templateKey)) return addPreset(templateKey, idx, start);
+    const template = getStudioTemplate(templateKey);
+    if (!template) return;
     const element = makeElement(templateKey, template.elementKind, brandedConfig({ ...template.defaultConfig }, template.elementKind, project.brand), {
       start,
       duration: template.timelineDuration,

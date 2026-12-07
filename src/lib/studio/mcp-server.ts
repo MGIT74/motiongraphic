@@ -2,6 +2,7 @@ import type { AnimationConfig } from "@/types/animation";
 import { requireMcpPrincipal } from "./mcp-auth";
 
 import { isSupabaseConfigured, supabaseUrl } from "@/lib/supabase/config";
+import { CUSTOM_PRESETS, isPresetKey, makePresetElement, PRESET_PREFIX, presetAnimation } from "@/lib/studio/custom-presets";
 import { listAllPublishedTemplates } from "@/lib/templates/registry";
 import { listPublishedCustomTemplates } from "@/lib/templates/custom-store";
 import { customElementKind } from "@/lib/templates/custom-model";
@@ -387,7 +388,17 @@ export const MCP_PROJECT_TOOLS = [
           duration: t.meta.timelineDuration,
           source: t.builtIn ? "builtin" : "custom",
           ...(t.custom?.numbersOnly ? { numbers_only: true, usage: "Effet pour les chiffres : à utiliser sur un texte qui contient un nombre." } : {}),
-        }))
+        })).concat(
+          CUSTOM_PRESETS.map((p) => ({
+            template_key: PRESET_PREFIX + p.id,
+            name: p.name,
+            category: p.category.id,
+            element_kind: "text",
+            duration: presetAnimation(p)?.duration ?? 0,
+            source: "preset",
+            usage: "Animation sur mesure prête (add_element) : modifiez ensuite ses réglages avec update_custom_animation (values), ex. la liste « notifs ».",
+          }) as never)
+        )
       );
     },
   },
@@ -582,6 +593,18 @@ export const MCP_PROJECT_TOOLS = [
       const project = await loadProjectRow(projectId, userId);
       if (!project) throw new McpToolError(`Projet introuvable : ${projectId} (privé ou inexistant).`);
       const sceneIdx = needIndex(input, project);
+
+      if (isPresetKey(templateKey)) {
+        const element = makePresetElement(templateKey, project.brand, { start: optNumber(input, "start") ?? currentSceneEnd(project, sceneIdx), timing: optTiming(input) });
+        if (!element) throw new McpToolError(`Template inconnu : ${templateKey}`);
+        const placed = { ...element, x: optNumber(input, "x") ?? element.x, y: optNumber(input, "y") ?? element.y, scale: optNumber(input, "scale") ?? element.scale };
+        const next = {
+          ...project,
+          scenes: project.scenes.map((scene, i) => (i === sceneIdx ? { ...scene, duration: Math.max(scene.duration, placed.start + placed.duration), elements: [...scene.elements, placed] } : scene)),
+        };
+        await persistProject(requireValid(next), userId, project);
+        return JSON.stringify({ ok: true, element_id: placed.id, scene_index: sceneIdx, duration: placed.duration, fields: placed.config.fields, studio_url: studioUrl(projectId) });
+      }
 
       const template = (await listAllPublishedTemplates()).find((t) => t.templateId === templateKey);
       if (!template) throw new McpToolError(`Template inconnu ou non publié : ${templateKey}`);
