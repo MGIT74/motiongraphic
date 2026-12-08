@@ -13,6 +13,8 @@ export interface MediaRuntime {
   urls: Record<string, string>;
   deterministic: boolean;
   playing: boolean;
+  /** Aperçu léger (réglage du Studio) : pas de flou de mouvement à l'écran ; l'export reste complet. */
+  lite?: boolean;
 }
 
 export const MediaRuntimeContext = createContext<MediaRuntime>({ urls: {}, deterministic: false, playing: false });

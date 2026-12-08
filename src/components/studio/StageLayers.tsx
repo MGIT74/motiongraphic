@@ -30,24 +30,23 @@ export default function StageLayers({
   const tDur = transitionDurationOf(project, sceneIndex);
   const inTransition = tDur > 0 && time - sceneStart < tDur && scene.transition;
 
-  const current = (
-    <SceneLayers
-      project={project}
-      sceneIndex={sceneIndex}
-      time={time}
-    />
-  );
-  if (!inTransition) return current;
+  const current = <SceneLayers project={project} sceneIndex={sceneIndex} time={time} />;
 
-  // Transition : la scène précédente reste figée sur sa dernière image, la
-  // nouvelle arrive par-dessus (calculé depuis le temps → MP4 identique).
-  const p = easeInOut(Math.min(1, Math.max(0, (time - sceneStart) / tDur)));
+  // Structure identique avec ou sans transition : les calques de la scène courante ne sont
+  // jamais remontés (pas de rechargement de leur bac à sable au début d'une transition).
+  const p = inTransition ? easeInOut(Math.min(1, Math.max(0, (time - sceneStart) / tDur))) : 1;
   return (
-    <div className="absolute inset-0 overflow-hidden" data-canvas-surface="">
-      <div className="absolute inset-0" style={{ pointerEvents: "none" }}>
-        <SceneLayers project={project} sceneIndex={sceneIndex - 1} time={sceneStart} endState />
-      </div>
-      <div className="absolute inset-0" style={transitionStyle(scene.transition!.type, p)} data-scene-transition={scene.transition!.type}>
+    <div className="absolute inset-0 overflow-hidden" {...(inTransition ? { "data-canvas-surface": "" } : {})}>
+      {inTransition ? (
+        <div className="absolute inset-0" style={{ pointerEvents: "none" }}>
+          <SceneLayers project={project} sceneIndex={sceneIndex - 1} time={sceneStart} endState />
+        </div>
+      ) : null}
+      <div
+        className="absolute inset-0"
+        style={inTransition ? transitionStyle(scene.transition!.type, p) : undefined}
+        {...(inTransition ? { "data-scene-transition": scene.transition!.type } : {})}
+      >
         {current}
       </div>
     </div>
@@ -105,6 +104,7 @@ function SceneLayers({
   const sceneStart = sceneOffsets(project)[sceneIndex] ?? 0;
   const runtime = useContext(MediaRuntimeContext);
   const lightBlur = runtime.playing && !runtime.deterministic;
+  const noBlur = !!runtime.lite && !runtime.deterministic;
 
   const active = endState
     ? scene.elements.filter((el) => !el.hidden && el.start + el.duration >= scene.duration - FRAME_SECONDS / 2)
@@ -152,7 +152,7 @@ function SceneLayers({
                   />
                   {/* Flou de mouvement : instants antérieurs empilés. La couche n° i (0 = l'instant
                    * courant, en dessous) a une opacité 1/(i+1) : le résultat est la moyenne des instants. */}
-                  {element.motionBlur
+                  {element.motionBlur && !noBlur
                     ? blurSamples(localTime).map((t, i) => {
                         // Lecture : 2 échantillons suffisent (les autres restent chargés mais figés et cachés) ;
                         // qualité complète à l'arrêt et à l'export.

@@ -422,7 +422,7 @@ export function validateProject(input: unknown): StudioProject | null {
         const kind = e.kind as ElementKind;
         const isMedia = kind === "media";
         if (typeof e.templateKey !== "string") return null;
-        const custom = e.templateKey === CUSTOM_CODE_KEY ? sanitizeCustomAnimation(e.custom) : null;
+        const custom = e.templateKey === CUSTOM_CODE_KEY ? sanitizeCustomAnimation(resolveCodeRef(e.custom, raw.codes)) : null;
         if (e.templateKey === CUSTOM_CODE_KEY && !custom) return null;
         if (isMedia) {
           if (e.templateKey !== MEDIA_TEMPLATE_KEY) return null;
@@ -1069,8 +1069,40 @@ export function applyBrand(project: StudioProject, brand: BrandKit): StudioProje
 /* Sérialisation                                                       */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Enregistrement : le code d'une animation sur mesure n'est stocké qu'une fois
+ * (table `codes`), même s'il est partagé par plusieurs calques dégroupés ou copies ;
+ * chaque calque n'en garde qu'une référence `@code:<clé>`. validateProject la résout.
+ */
+const CODE_REF = "@code:";
 export function serializeProject(project: StudioProject): string {
-  return JSON.stringify(project, null, 0);
+  const codes: Record<string, string> = {};
+  const keys = new Map<string, string>();
+  const scenes = project.scenes.map((scene) => ({
+    ...scene,
+    elements: scene.elements.map((el) => {
+      const code = el.custom?.code;
+      if (!el.custom || typeof code !== "string" || !code) return el;
+      let key = keys.get(code);
+      if (!key) {
+        key = `c${keys.size}`;
+        keys.set(code, key);
+        codes[key] = code;
+      }
+      return { ...el, custom: { ...el.custom, code: CODE_REF + key } };
+    }),
+  }));
+  return JSON.stringify(keys.size ? { ...project, scenes, codes } : project, null, 0);
+}
+
+/** Code réel d'une animation (référence `@code:<clé>` résolue dans la table du projet). */
+function resolveCodeRef(custom: unknown, codes: unknown): unknown {
+  if (!custom || typeof custom !== "object") return custom;
+  const code = (custom as { code?: unknown }).code;
+  if (typeof code !== "string" || !code.startsWith(CODE_REF)) return custom;
+  const table = codes && typeof codes === "object" ? (codes as Record<string, unknown>) : {};
+  const real = table[code.slice(CODE_REF.length)];
+  return { ...(custom as object), code: typeof real === "string" ? real : "" };
 }
 
 export function deserializeProject(json: string | null): StudioProject | null {

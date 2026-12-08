@@ -484,6 +484,29 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
 
   const sfxEvents = useMemo(() => projectSfxEvents(project), [project]);
 
+  // Aperçu léger : choix mémorisé sur cet appareil.
+  const [lite, setLite] = useState(false);
+  useEffect(() => {
+    let saved = false;
+    try {
+      saved = localStorage.getItem("mgsi:studio:lite") === "1";
+    } catch {
+      /* stockage indisponible */
+    }
+    if (!saved) return;
+    const id = requestAnimationFrame(() => setLite(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
+  const toggleLite = () =>
+    setLite((v) => {
+      try {
+        localStorage.setItem("mgsi:studio:lite", v ? "0" : "1");
+      } catch {
+        /* stockage indisponible */
+      }
+      return !v;
+    });
+
   const patchElement = (elementId: string, patch: Partial<StudioElement>) => {
     const located = selection;
     if (!located || located.element.id !== elementId) return;
@@ -839,6 +862,8 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
         fps={project.fps}
         format={formatOf(project)}
         onChangeFormat={changeFormat}
+        lite={lite}
+        onToggleLite={toggleLite}
         onReloadRemote={() => void reloadRemote()}
         onKeepLocal={() => void keepLocal()}
         compact={compact}
@@ -863,7 +888,7 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
         }
       />
 
-      <MediaRuntimeContext.Provider value={{ urls: mediaUrls, deterministic: false, playing }}>
+      <MediaRuntimeContext.Provider value={{ urls: mediaUrls, deterministic: false, playing, lite }}>
       <LiveTime store={clock.store}>{(liveTime) => <SfxPlayer events={sfxEvents} time={liveTime} playing={playing} />}</LiveTime>
       <LiveTime store={clock.store}>{(liveTime) => <AudioTrack audio={project.audio} url={project.audio ? mediaUrls[project.audio.assetId] : undefined} time={liveTime} playing={playing} projectDuration={duration} assetDuration={project.audio ? project.media.find((m) => m.id === project.audio?.assetId)?.duration : undefined} />}</LiveTime>
       {compact ? (

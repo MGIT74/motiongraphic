@@ -9,6 +9,7 @@ const presetBaseConfig = (duration: number) => ({ ...makeDefaultConfig(), durati
 import { isNumbersOnly, STUDIO_CATEGORIES, STUDIO_TEMPLATES, type CustomStudioTemplateMeta, type StudioTemplateMeta } from "@/lib/studio/template-registry";
 import type { ComponentKey } from "@/types/animation";
 import ControlledAnimation from "./ControlledAnimation";
+import { useInView } from "./use-in-view";
 import { CUSTOM_PRESETS, PRESET_PREFIX, presetAnimation, type CustomPreset } from "@/lib/studio/custom-presets";
 import { CUSTOM_CODE_KEY } from "@/lib/studio/custom-animation";
 
@@ -144,6 +145,7 @@ export function PresetThumb({ preset, brand, playing }: { preset: CustomPreset; 
   const ready = presetAnimation(preset);
   const D = ready?.duration ?? 3;
   const restTime = Math.round(D * 0.6 * 30) / 30;
+  const [viewRef, inView] = useInView<HTMLSpanElement>();
   const [time, setTime] = useState(restTime);
   const raf = useRef<number | null>(null);
   useEffect(() => {
@@ -165,10 +167,12 @@ export function PresetThumb({ preset, brand, playing }: { preset: CustomPreset; 
   if (!ready) return null;
   const config = { ...brandedConfig({ ...presetBaseConfig(D) }, "text", brand), backgroundColor: "transparent", fields: ready.values, ...(preset.speed ? { speed: preset.speed } : {}) };
   return (
-    <span className="relative block aspect-video w-full overflow-hidden bg-black" style={{ containerType: "size" }} aria-hidden="true">
-      <span className="pointer-events-none absolute inset-0 block">
-        <ControlledAnimation templateKey={CUSTOM_CODE_KEY as ComponentKey} config={config} localTime={time} elementDuration={D} timing="fit" custom={ready.custom} preview />
-      </span>
+    <span ref={viewRef} className="relative block aspect-video w-full overflow-hidden bg-black" style={{ containerType: "size" }} aria-hidden="true">
+      {inView || playing ? (
+        <span className="pointer-events-none absolute inset-0 block">
+          <ControlledAnimation templateKey={CUSTOM_CODE_KEY as ComponentKey} config={config} localTime={time} elementDuration={D} timing="fit" custom={ready.custom} preview />
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -254,6 +258,7 @@ function TemplateThumb({
 }) {
   const D = template.timelineDuration;
   const restTime = Math.round(D * 0.55 * 30) / 30;
+  const [viewRef, inView] = useInView<HTMLSpanElement>();
   const [time, setTime] = useState(restTime);
   const raf = useRef<number | null>(null);
 
@@ -278,7 +283,8 @@ function TemplateThumb({
 
   const config = brandedConfig({ ...template.defaultConfig }, template.elementKind, project.brand);
   return (
-    <span className="relative block aspect-video w-full overflow-hidden bg-black" style={{ containerType: "size" }} aria-hidden="true">
+    <span ref={viewRef} className="relative block aspect-video w-full overflow-hidden bg-black" style={{ containerType: "size" }} aria-hidden="true">
+      {inView || playing ? (
       <span className="pointer-events-none absolute inset-0 block" style={{ transform: `scale(${template.elementKind === "text" || template.elementKind === "logo" ? 1.9 : 1.2})` }}>
         <ControlledAnimation
           templateKey={templateKey as ComponentKey}
@@ -289,6 +295,7 @@ function TemplateThumb({
           preview
         />
       </span>
+      ) : null}
       {playing ? null : (
         <span className="absolute bottom-1 right-1 rounded-full bg-black/55 px-1.5 py-[1px] text-[8px] font-semibold uppercase tracking-wider text-white/80 opacity-0 transition-opacity group-hover:opacity-100">
           ▶

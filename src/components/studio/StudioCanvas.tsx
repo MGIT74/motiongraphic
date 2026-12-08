@@ -388,6 +388,24 @@ export default function StudioCanvas({
     if (!playing) beginDrag("move", picked.el, picked.m, e);
   };
 
+  /* Glisser : une seule mise à jour du projet par image affichée (la dernière position gagne),
+   * au lieu d'une par mouvement de souris ; tout est appliqué au relâchement. */
+  const livePatchRef = useRef<{ id: string; patch: Partial<StudioElement> } | null>(null);
+  const liveRafRef = useRef(0);
+  const flushLive = () => {
+    if (liveRafRef.current) cancelAnimationFrame(liveRafRef.current);
+    liveRafRef.current = 0;
+    const lp = livePatchRef.current;
+    livePatchRef.current = null;
+    if (lp) onPatchElement?.(lp.id, lp.patch);
+  };
+  const patchLive = (id: string, patch: Partial<StudioElement>) => {
+    const prev = livePatchRef.current;
+    if (prev && prev.id !== id) flushLive();
+    livePatchRef.current = prev && prev.id === id ? { id, patch: { ...prev.patch, ...patch } } : { id, patch };
+    if (!liveRafRef.current) liveRafRef.current = requestAnimationFrame(flushLive);
+  };
+
   const onStagePointerMove = (e: RPointerEvent<HTMLDivElement>) => {
     if (selectingRef.current && editing && onTextEdit) {
       const layer = findLayer(editing.id);
@@ -411,7 +429,7 @@ export default function StudioCanvas({
         const d1 = Math.hypot(p.x - pd.c0.x, p.y - pd.c0.y);
         next = { ...cur, s: Math.round(Math.max(0.1, Math.min(6, pd.o0.s * (d1 / d0))) * 1000) / 1000 };
       }
-      onPatchElement(pd.id, { config: { ...el.config, parts: { ...(el.config.parts ?? {}), [pd.key]: next } } });
+      patchLive(pd.id, { config: { ...el.config, parts: { ...(el.config.parts ?? {}), [pd.key]: next } } });
       return;
     }
     const d = dragRef.current;
@@ -432,7 +450,7 @@ export default function StudioCanvas({
       if (gh) py = H / 2;
       setGuides({ v: gv, h: gh });
       const pos = placeContentAt(d.v0, { x: px, y: py }, d.xf.rotation, W, H);
-      onPatchElement(d.id, { x: clampPct(pos.x), y: clampPct(pos.y) });
+      patchLive(d.id, { x: clampPct(pos.x), y: clampPct(pos.y) });
     } else if (d.mode === "scale") {
       const d0 = Math.hypot(d.start.x - d.center0.x, d.start.y - d.center0.y) || 1;
       const d1 = Math.hypot(q.x - d.center0.x, q.y - d.center0.y);
@@ -441,12 +459,12 @@ export default function StudioCanvas({
         const el = activeEls.find((x) => x.id === d.id);
         if (!el) return;
         const fontSize = Math.round(Math.max(0.3, Math.min(3, d.fs0 * (d1 / d0))) * 100) / 100;
-        onPatchElement(d.id, { config: { ...el.config, fontSize } });
+        patchLive(d.id, { config: { ...el.config, fontSize } });
       } else {
         const scale = Math.round(Math.max(0.2, Math.min(3, d.xf.scale * (d1 / d0))) * 100) / 100;
         const k = scale / d.xf.scale;
         const pos = placeContentAt({ x: d.v0.x * k, y: d.v0.y * k }, d.center0, d.xf.rotation, W, H);
-        onPatchElement(d.id, { scale, x: clampPct(pos.x), y: clampPct(pos.y) });
+        patchLive(d.id, { scale, x: clampPct(pos.x), y: clampPct(pos.y) });
       }
     } else {
       const a0 = Math.atan2(d.start.y - d.center0.y, d.start.x - d.center0.x);
@@ -459,11 +477,12 @@ export default function StudioCanvas({
       }
       rot = Math.max(-180, Math.min(180, Math.round(rot)));
       const pos = placeContentAt(d.v0, d.center0, rot, W, H);
-      onPatchElement(d.id, { rotation: rot, x: clampPct(pos.x), y: clampPct(pos.y) });
+      patchLive(d.id, { rotation: rot, x: clampPct(pos.x), y: clampPct(pos.y) });
     }
   };
 
   const endDrag = (e: RPointerEvent<HTMLDivElement>) => {
+    flushLive();
     selectingRef.current = false;
     if (partDragRef.current) {
       partDragRef.current = null;

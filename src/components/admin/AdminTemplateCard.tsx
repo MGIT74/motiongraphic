@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FRAME_SECONDS } from "@/lib/studio/project-model";
 import type { AnimationConfig, ComponentKey } from "@/types/animation";
 import ControlledAnimation from "@/components/studio/ControlledAnimation";
+import { useInView } from "@/components/studio/use-in-view";
 
 /** Carte de template de l'admin : aperçu (animé au survol), titre, badges, infos, actions. */
 export function AdminTemplateCard({
@@ -75,11 +76,14 @@ export function useLoopTime(duration: number, playing: boolean) {
 export function AdminTemplateThumb({ templateKey, config, playing, zoom = 1.2 }: { templateKey: string; config: AnimationConfig; playing: boolean; zoom?: number }) {
   const D = Math.max(0.5, config.duration || 4);
   const time = useLoopTime(D, playing);
+  const [viewRef, inView] = useInView<HTMLSpanElement>();
   return (
-    <span className="relative block aspect-video w-full overflow-hidden bg-black" style={{ containerType: "size" }} aria-hidden="true">
-      <span className="pointer-events-none absolute inset-0 block" style={{ transform: `scale(${zoom})` }}>
-        <ControlledAnimation templateKey={templateKey as ComponentKey} config={config} localTime={time} elementDuration={D} timing="fit" preview />
-      </span>
+    <span ref={viewRef} className="relative block aspect-video w-full overflow-hidden bg-black" style={{ containerType: "size" }} aria-hidden="true">
+      {inView || playing ? (
+        <span className="pointer-events-none absolute inset-0 block" style={{ transform: `scale(${zoom})` }}>
+          <ControlledAnimation templateKey={templateKey as ComponentKey} config={config} localTime={time} elementDuration={D} timing="fit" preview />
+        </span>
+      ) : null}
       {playing ? null : (
         <span className="absolute bottom-2 right-2 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-semibold text-white/80">▶ survol</span>
       )}

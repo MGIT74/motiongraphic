@@ -214,7 +214,7 @@ export function inferParts(code: string, fields: CustomField[] = []): CustomPart
  * `window.__MGS_TIMELINE__ = { duration, parts: [{ key: "title", label: "Titre", in: 0.9, out: 3.4 }], renderAt… }`.
  * Lecture textuelle (le serveur n'exécute jamais le code).
  */
-export function contractParts(code: string): CustomPart[] {
+function contractPartsRaw(code: string): CustomPart[] {
   const block = /\bparts\s*:\s*\[([\s\S]{0,4000}?)\]/.exec(code)?.[1];
   if (!block) return [];
   const raw: Record<string, unknown>[] = [];
@@ -233,7 +233,7 @@ export function contractParts(code: string): CustomPart[] {
 }
 
 /** Problèmes bloquants du code (sécurité + contrat déterministe) ; vide = accepté. */
-export function customCodeProblems(code: string): string[] {
+function customCodeProblemsRaw(code: string): string[] {
   if (code.length > CUSTOM_CODE_MAX) return [`Code trop long (${CUSTOM_CODE_MAX} caractères maximum).`];
   const safety = validateTemplateCode(code);
   const errors = safety.findings.filter((f) => f.level === "error").map((f) => f.message);
@@ -245,7 +245,7 @@ export function customCodeProblems(code: string): string[] {
 }
 
 /** Durée / sortie lues dans le contrat (`duration: 4.5`, `outAt: 3.7`). */
-export function contractTimes(code: string): { duration: number; outAt?: number } {
+function contractTimesRaw(code: string): { duration: number; outAt?: number } {
   const duration = computeCodeCapabilities(code).contractDuration ?? 4;
   const m = code.match(/outAt\s*:\s*([0-9.]+)/);
   const outAt = m ? Number(m[1]) : NaN;
@@ -364,7 +364,7 @@ function sanitizeSounds(input: unknown): { at: number; sound: SfxKey }[] | undef
 }
 
 /** `auto: { list: "notifs", lead: 0.3, step: 0.9, stepField: "interval", tail: 2.4, exit: 0.6, sound: "notification" }` lu dans le contrat. */
-export function contractAuto(code: string): Record<string, unknown> | undefined {
+function contractAutoRaw(code: string): Record<string, unknown> | undefined {
   const block = /\bauto\s*:\s*\{([^{}]{0,600})\}/.exec(code)?.[1];
   if (!block) return undefined;
   const out: Record<string, unknown> = {};
@@ -380,7 +380,7 @@ export function contractAuto(code: string): Record<string, unknown> | undefined 
 }
 
 /** `sounds: [{ at: 1.2, sound: "whoosh" }]` lu dans le contrat. */
-export function contractSounds(code: string): unknown[] | undefined {
+function contractSoundsRaw(code: string): unknown[] | undefined {
   const block = /\bsounds\s*:\s*\[([^\]]{0,2000})\]/.exec(code)?.[1];
   if (!block) return undefined;
   return (block.match(/\{[^{}]*\}/g) ?? []).map((obj) => ({
@@ -489,3 +489,25 @@ export function newItemId(existing: string[]): string {
   while (existing.includes(id)) id = `n${(++n).toString(36)}`;
   return id;
 }
+
+/* Analyse du code mémorisée : un même code (calques dégroupés, copies) n'est analysé qu'une fois. */
+function memoByCode<T>(fn: (code: string) => T): (code: string) => T {
+  const cache = new Map<string, T>();
+  return (code: string) => {
+    const hit = cache.get(code);
+    if (hit !== undefined || cache.has(code)) return hit as T;
+    const value = fn(code);
+    if (cache.size > 40) cache.delete(cache.keys().next().value as string);
+    cache.set(code, value);
+    return value;
+  };
+}
+const contractPartsMemo = memoByCode(contractPartsRaw);
+const customCodeProblemsMemo = memoByCode(customCodeProblemsRaw);
+// Copies : les appelants peuvent modifier ce qu'ils reçoivent.
+export const contractParts = (code: string): CustomPart[] => contractPartsMemo(code).map((p) => ({ ...p }));
+export const customCodeProblems = (code: string): string[] => [...customCodeProblemsMemo(code)];
+const contractTimesMemo = memoByCode(contractTimesRaw);
+export const contractTimes = (code: string) => ({ ...contractTimesMemo(code) });
+export const contractAuto = memoByCode(contractAutoRaw);
+export const contractSounds = memoByCode(contractSoundsRaw);
