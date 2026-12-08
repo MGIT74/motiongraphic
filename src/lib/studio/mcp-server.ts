@@ -943,7 +943,7 @@ export const MCP_PROJECT_TOOLS = [
   },
   {
     name: "get_timeline",
-    description: "Renvoie la timeline complète du projet (scènes, éléments, configs, durées).",
+    description: "Renvoie la timeline complète du projet (scènes, éléments, configs, durées). Le code des animations sur mesure est regroupé dans `codes` ; chaque calque y renvoie par custom.code = \"@code:<clé>\".",
     inputSchema: {
       type: "object",
       required: ["project_id"],
@@ -957,7 +957,9 @@ export const MCP_PROJECT_TOOLS = [
       const project = await loadProjectRow(projectId, userId);
       if (!project) throw new McpToolError(`Projet introuvable : ${projectId} (privé ou inexistant).`);
       // Les logos (data URL de plusieurs centaines de Ko) sont abrégés dans la réponse.
-      return JSON.stringify(project, (key, value) =>
+      // Format compact : le code des animations sur mesure est dans `codes` (une fois),
+      // chaque calque y renvoie par `custom.code = "@code:<clé>"`.
+      return JSON.stringify(JSON.parse(serializeProject(project)), (key, value) =>
         key === "logoUrl" && typeof value === "string" ? `(logo ${Math.round(value.length / 1024)} Ko)` : value
       );
     },

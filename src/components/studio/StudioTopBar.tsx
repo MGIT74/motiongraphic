@@ -2,7 +2,7 @@
 
 import type React from "react";
 import Link from "next/link";
-import { ArrowLeft, Check, Loader2, Play, Plus, Redo2, Undo2 } from "lucide-react";
+import { ArrowLeft, Check, Gauge, Loader2, Play, Plus, Redo2, Undo2 } from "lucide-react";
 import { PROJECT_FORMATS, STUDIO_FPS, type ProjectFormat } from "@/lib/studio/project-model";
 import { LiveTime, type TimeStore } from "@/lib/studio/clock";
 
@@ -35,6 +35,8 @@ export default function StudioTopBar({
   fps,
   format,
   onChangeFormat,
+  lite,
+  onToggleLite,
   onReloadRemote,
   onKeepLocal,
   exportSlot,
@@ -59,6 +61,9 @@ export default function StudioTopBar({
   fps: number;
   format?: ProjectFormat;
   onChangeFormat?: (format: ProjectFormat) => void;
+  /** Aperçu léger (machines modestes). */
+  lite?: boolean;
+  onToggleLite?: () => void;
   onReloadRemote?: () => void;
   onKeepLocal?: () => void;
   /** Bouton d'export vidéo (rendu MP4), fourni par l'orchestrateur. */
@@ -101,6 +106,18 @@ export default function StudioTopBar({
               <option key={key} value={key}>{compact ? key : PROJECT_FORMATS[key].label}</option>
             ))}
           </select>
+        ) : null}
+        {onToggleLite ? (
+          <button
+            type="button"
+            onClick={onToggleLite}
+            aria-pressed={!!lite}
+            title={lite ? "Aperçu léger activé : flou de mouvement masqué à l'écran (l'export MP4 reste complet)" : "Aperçu léger : plus fluide sur les petites machines (l'export MP4 reste complet)"}
+            className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2 text-xs transition-colors ${lite ? "border-accent/60 bg-accent/15 text-ink" : "border-line text-muted hover:text-ink"}`}
+          >
+            <Gauge className="h-3.5 w-3.5" aria-hidden="true" />
+            {compact ? null : <span>Aperçu léger</span>}
+          </button>
         ) : null}
       </div>
 
