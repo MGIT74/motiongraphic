@@ -14,6 +14,7 @@ import { signRenderToken } from "./token";
 import { projectDuration } from "@/lib/studio/project-model";
 import { downloadMedia, signedMediaUrls } from "@/lib/media/server";
 import { invokeRenderLambda, lambdaEnabled, type RenderTask } from "./lambda";
+import { exportLimitMessage, exportTooLong, planChunks } from "./limits";
 
 /**
  * Moteur de rendu vidéo (serveur) :
@@ -48,6 +49,13 @@ export interface RenderJob {
   /** Rendu effectué par AWS Lambda (progression reçue par /progress). */
   lambda?: boolean;
   sizeBytes?: number;
+  /** Rendu en parallèle : nombre de morceaux et images faites par morceau. */
+  chunks?: number;
+  chunkFrames?: number[];
+  /** Assemblage lancé (une seule fois). */
+  merging?: boolean;
+  /** Sérialise les fins de morceaux (deux morceaux peuvent finir en même temps). */
+  mergeLock?: Promise<void>;
 }
 
 const BUCKET = "studio-renders";
@@ -234,6 +242,7 @@ export async function startRender(projectId: string): Promise<RenderJob> {
   const stored = await loadStoredProject(projectId);
   if (!stored) throw new Error(`Projet introuvable dans le cloud : ${projectId}`);
   const duration = projectDuration(stored.project);
+  if (exportTooLong(duration)) throw new Error(exportLimitMessage(duration));
   const job: RenderJob = {
     id: randomUUID(),
     projectId,
@@ -252,7 +261,8 @@ export async function startRender(projectId: string): Promise<RenderJob> {
     // AWS Lambda : chaque export a sa propre machine, sans file d'attente sur ce serveur.
     job.lambda = true;
     try {
-      await invokeRenderLambda(await buildLambdaTask(job, stored.project));
+      const tasks = await buildLambdaTasks(job, stored.project);
+      await Promise.all(tasks.map((task) => invokeRenderLambda(task)));
     } catch (error) {
       job.status = "error";
       job.error = error instanceof Error ? error.message : String(error);
@@ -270,6 +280,30 @@ function renderStoragePath(job: Pick<RenderJob, "userId" | "projectId" | "id">) 
   return `${job.userId}/${job.projectId}/${job.id}.mp4`;
 }
 
+/** Dossier des morceaux d'un rendu en parallèle (supprimé après l'assemblage). */
+function partsPrefix(job: Pick<RenderJob, "userId" | "projectId" | "id">) {
+  return `${job.userId}/${job.projectId}/${job.id}.parts`;
+}
+const partName = (i: number) => `part-${String(i).padStart(3, "0")}.mp4`;
+
+async function signedUpload(path: string): Promise<RenderTask["upload"]> {
+  const client = await adminSupabase();
+  const { data, error } = await client.storage.from(BUCKET).createSignedUploadUrl(path, { upsert: true });
+  if (error || !data?.signedUrl) throw new Error(`Lien de dépôt du rendu impossible : ${error?.message ?? "inconnu"}`);
+  return { url: data.signedUrl, method: "PUT", headers: { "x-upsert": "true" } };
+}
+
+async function removeParts(job: RenderJob) {
+  if (!job.chunks) return;
+  try {
+    const client = await adminSupabase();
+    const names = Array.from({ length: job.chunks }, (_, i) => `${partsPrefix(job)}/${partName(i)}`);
+    await client.storage.from(BUCKET).remove(names);
+  } catch {
+    // Nettoyage au mieux : des morceaux orphelins ne gênent pas le rendu.
+  }
+}
+
 /** Crée le bucket privé des rendus s'il n'existe pas ; renvoie la raison d'un échec. */
 async function ensureRenderBucket(client: Awaited<ReturnType<typeof adminSupabase>>): Promise<string | undefined> {
   const { data: buckets, error: listError } = await client.storage.listBuckets();
@@ -281,27 +315,35 @@ async function ensureRenderBucket(client: Awaited<ReturnType<typeof adminSupabas
   return undefined;
 }
 
-/** Tâche signée pour la fonction Lambda (aucun secret : uniquement des liens limités dans le temps). */
-async function buildLambdaTask(job: RenderJob, project: import("@/lib/studio/project-model").StudioProject): Promise<RenderTask> {
+function lambdaSite(): string {
   const site = (process.env.RENDER_PUBLIC_URL || publicBaseUrl()).replace(/\/+$/, "");
   if (!/^https?:\/\//.test(site) || (/127\.0\.0\.1|localhost/.test(site) && !process.env.RENDER_LAMBDA_ENDPOINT)) {
     throw new Error("Adresse publique du Studio inconnue : définissez RENDER_PUBLIC_URL (ex. https://studio.motiongraphic.si).");
   }
+  return site;
+}
+
+function lambdaAudio(project: import("@/lib/studio/project-model").StudioProject, site: string) {
+  return prepareAudio(project, {
+    music: async (asset) => (await signedMediaUrls([asset], 3 * 3600))[asset.id] ?? null,
+    sfx: (sound) => `${site}${sfxPath(sound)}`,
+  });
+}
+
+/**
+ * Tâches signées pour la fonction Lambda (aucun secret : uniquement des liens limités dans le temps).
+ * Vidéo courte : une seule tâche complète. Sinon : un morceau par machine, en parallèle ;
+ * l'assemblage est lancé par applyLambdaProgress quand tous les morceaux sont déposés.
+ */
+async function buildLambdaTasks(job: RenderJob, project: import("@/lib/studio/project-model").StudioProject): Promise<RenderTask[]> {
+  const site = lambdaSite();
   const size = renderStageSize(project);
   const client = await adminSupabase();
   const bucketError = await ensureRenderBucket(client);
   if (bucketError) throw new Error(`Stockage des rendus indisponible : ${bucketError}`);
-  const storagePath = renderStoragePath(job);
-  const { data: upload, error: uploadError } = await client.storage.from(BUCKET).createSignedUploadUrl(storagePath, { upsert: true });
-  if (uploadError || !upload?.signedUrl) throw new Error(`Lien de dépôt du rendu impossible : ${uploadError?.message ?? "inconnu"}`);
-  job.storagePath = storagePath;
-
-  const audio = await prepareAudio(project, {
-    music: async (asset) => (await signedMediaUrls([asset], 3 * 3600))[asset.id] ?? null,
-    sfx: (sound) => `${site}${sfxPath(sound)}`,
-  });
-  return {
-    v: 1,
+  job.storagePath = renderStoragePath(job);
+  const base = {
+    v: 1 as const,
     jobId: job.id,
     renderUrl: `${site}/render/${encodeURIComponent(job.projectId)}?k=${signRenderToken("render", job.projectId)}`,
     progressUrl: `${site}/api/studio/render/${job.id}/progress?k=${signRenderToken("progress", job.id)}`,
@@ -309,16 +351,87 @@ async function buildLambdaTask(job: RenderJob, project: import("@/lib/studio/pro
     fps: 30,
     viewport: { width: Math.round(size.width), height: Math.round(size.height), deviceScaleFactor: size.deviceScaleFactor },
     output: { width: job.width ?? project.width, height: job.height ?? project.height },
-    audio,
-    upload: { url: upload.signedUrl, method: "PUT", headers: { "x-upsert": "true" } },
   };
+  // RENDER_MAX_CHUNKS : réduit le parallélisme (quota AWS, comparaison) ; 1 = rendu d'un seul tenant.
+  const maxChunks = Number(process.env.RENDER_MAX_CHUNKS) || undefined;
+  const ranges = planChunks(job.frames, maxChunks);
+  if (ranges.length === 1) {
+    return [{ ...base, mode: "full", audio: await lambdaAudio(project, site), upload: await signedUpload(job.storagePath) }];
+  }
+  job.chunks = ranges.length;
+  job.chunkFrames = ranges.map(() => 0);
+  const silent = { inputs: [], filter: "", map: [], codec: [] };
+  return Promise.all(
+    ranges.map(async (range, chunk) => ({
+      ...base,
+      mode: "chunk" as const,
+      range,
+      chunk,
+      chunks: ranges.length,
+      audio: silent,
+      upload: await signedUpload(`${partsPrefix(job)}/${partName(chunk)}`),
+    }))
+  );
+}
+
+/** Tous les morceaux sont déposés : lance l'assemblage (une seule fois). */
+async function maybeMerge(job: RenderJob, chunks: number) {
+  if (job.merging || job.status === "done" || job.status === "error") return;
+  const client = await adminSupabase();
+  // On relit le stockage (et non la mémoire) : fiable même après un redémarrage du serveur.
+  const { data: listed } = await client.storage.from(BUCKET).list(partsPrefix(job), { limit: 100 });
+  const names = new Set((listed ?? []).map((f) => f.name));
+  const expected = Array.from({ length: chunks }, (_, i) => partName(i));
+  if (!expected.every((n) => names.has(n))) return;
+  job.merging = true;
+  job.chunks = chunks;
+  try {
+    const stored = await loadStoredProject(job.projectId);
+    if (!stored) throw new Error("Projet introuvable pour l'assemblage.");
+    const site = lambdaSite();
+    const { data: signed, error } = await client.storage
+      .from(BUCKET)
+      .createSignedUrls(expected.map((n) => `${partsPrefix(job)}/${n}`), 3600);
+    if (error || !signed || signed.some((x) => !x.signedUrl)) throw new Error(`Liens des morceaux impossibles : ${error?.message ?? "inconnu"}`);
+    job.storagePath = renderStoragePath(job);
+    await invokeRenderLambda({
+      v: 1,
+      mode: "merge",
+      jobId: job.id,
+      progressUrl: `${site}/api/studio/render/${job.id}/progress?k=${signRenderToken("progress", job.id)}`,
+      frames: job.frames,
+      fps: 30,
+      viewport: { width: 1, height: 1, deviceScaleFactor: 1 },
+      output: { width: job.width ?? stored.project.width, height: job.height ?? stored.project.height },
+      parts: signed.map((x) => x.signedUrl as string),
+      audio: await lambdaAudio(stored.project, site),
+      upload: await signedUpload(job.storagePath),
+    });
+  } catch (error) {
+    job.status = "error";
+    job.error = `Assemblage impossible : ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
+    job.finishedAt = new Date().toISOString();
+    await persistJob(job);
+    await removeParts(job);
+  }
 }
 
 /** Progression envoyée par la fonction Lambda (route signée /progress). */
 export async function applyLambdaProgress(
   renderId: string,
-  update: { status?: unknown; framesDone?: unknown; frames?: unknown; error?: unknown; sizeBytes?: unknown }
+  update: {
+    status?: unknown;
+    framesDone?: unknown;
+    frames?: unknown;
+    error?: unknown;
+    sizeBytes?: unknown;
+    chunk?: unknown;
+    chunks?: unknown;
+    merge?: unknown;
+  }
 ): Promise<boolean | { upload: RenderTask["upload"] }> {
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
+  const int = (v: unknown) => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : undefined);
   let job = jobs.get(renderId);
   if (!job) {
     // Serveur redémarré pendant le rendu : l'état repart de la base.
@@ -327,7 +440,7 @@ export async function applyLambdaProgress(
       const { data } = await client.from("studio_renders").select("*").eq("id", renderId).maybeSingle();
       if (!data) return false;
       const row = data as { id: string; project_id: string; user_id: string; status: RenderStatus };
-      job = { id: row.id, projectId: row.project_id, userId: row.user_id, status: row.status, progress: 0, frames: 0, framesDone: 0, lambda: true };
+      job = { id: row.id, projectId: row.project_id, userId: row.user_id, status: row.status, progress: 0, frames: num(update.frames) ?? 0, framesDone: 0, lambda: true };
       job.storagePath = renderStoragePath(job);
       jobs.set(job.id, job);
     } catch {
@@ -335,23 +448,60 @@ export async function applyLambdaProgress(
     }
   }
   if (!job.lambda || job.status === "done" || job.status === "error") return false;
+  const chunk = int(update.chunk);
+  const chunks = int(update.chunks);
+  if (chunk !== undefined && chunks !== undefined && chunks > 1 && chunk < chunks) {
+    // Morceau d'un rendu en parallèle.
+    job.chunks ??= chunks;
+    job.chunkFrames ??= Array.from({ length: chunks }, () => 0);
+    job.frames ||= num(update.frames) ?? 0;
+    if (update.status === "uploading") {
+      try {
+        return { upload: await signedUpload(`${partsPrefix(job)}/${partName(chunk)}`) };
+      } catch {
+        return true;
+      }
+    }
+    if (update.status === "error") {
+      job.status = "error";
+      job.error = typeof update.error === "string" ? update.error.slice(0, 500) : "Rendu échoué sur AWS Lambda.";
+      job.finishedAt = new Date().toISOString();
+      await persistJob(job);
+      await removeParts(job);
+      return true;
+    }
+    job.chunkFrames[chunk] = Math.max(job.chunkFrames[chunk] ?? 0, num(update.framesDone) ?? 0);
+    job.framesDone = Math.min(job.frames || Infinity, job.chunkFrames.reduce((a, b) => a + b, 0));
+    // 95 % pour les images, le reste pour l'assemblage.
+    job.progress = job.frames ? Math.min(0.95, (job.framesDone / job.frames) * 0.95) : job.progress;
+    if (job.status === "pending") {
+      job.status = "running";
+      job.startedAt ??= new Date().toISOString();
+      await persistJob(job);
+    }
+    if (update.status === "chunk-done") {
+      const current = job;
+      current.mergeLock = (current.mergeLock ?? Promise.resolve()).then(() => maybeMerge(current, chunks)).catch(() => undefined);
+      await current.mergeLock;
+    }
+    return true;
+  }
   if (update.status === "uploading") {
     // Rendu terminé côté Lambda : lien de dépôt neuf (les liens signés expirent vite).
     try {
-      const client = await adminSupabase();
-      const storagePath = job.storagePath ?? renderStoragePath(job);
-      const { data } = await client.storage.from(BUCKET).createSignedUploadUrl(storagePath, { upsert: true });
-      job.storagePath = storagePath;
+      job.storagePath ??= renderStoragePath(job);
       job.framesDone = job.frames || job.framesDone;
-      return data?.signedUrl ? { upload: { url: data.signedUrl, method: "PUT", headers: { "x-upsert": "true" } } } : true;
+      return { upload: await signedUpload(job.storagePath) };
     } catch {
       return true;
     }
   }
-  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
-  job.frames = num(update.frames) ?? job.frames;
-  job.framesDone = Math.min(job.frames || Infinity, num(update.framesDone) ?? job.framesDone);
-  job.progress = job.frames ? job.framesDone / job.frames : job.progress;
+  const merged = update.merge === true;
+  if (!merged) {
+    job.frames = num(update.frames) ?? job.frames;
+    job.framesDone = Math.min(job.frames || Infinity, num(update.framesDone) ?? job.framesDone);
+    job.progress = job.frames ? job.framesDone / job.frames : job.progress;
+  }
   const before = job.status;
   if (update.status === "running") {
     job.status = "running";
@@ -359,6 +509,7 @@ export async function applyLambdaProgress(
   } else if (update.status === "done") {
     job.status = "done";
     job.progress = 1;
+    job.framesDone = job.frames;
     job.sizeBytes = num(update.sizeBytes);
     job.finishedAt = new Date().toISOString();
   } else if (update.status === "error") {
@@ -367,6 +518,7 @@ export async function applyLambdaProgress(
     job.finishedAt = new Date().toISOString();
   }
   if (job.status !== before) await persistJob(job);
+  if (merged && (job.status === "done" || job.status === "error")) await removeParts(job);
   return true;
 }
 
