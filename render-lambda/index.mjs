@@ -52,7 +52,13 @@ function parseTask(event) {
   if (typeof task.jobId !== "string" || !/^[\w-]{8,64}$/.test(task.jobId)) throw new Error("jobId invalide.");
   if (!httpsUrl(task.progressUrl) || !httpsUrl(task.upload?.url)) throw new Error("URL invalide.");
   if (task.mode !== "merge" && !httpsUrl(task.renderUrl)) throw new Error("URL invalide.");
-  if (!Number.isInteger(task.frames) || task.frames < 1 || task.frames > 30 * 60 * 10) throw new Error("Nombre d'images invalide.");
+  task.fps ??= 30;
+  if (task.fps !== 30 && task.fps !== 60) throw new Error("Cadence invalide (30 ou 60 i/s).");
+  if (!Number.isInteger(task.frames) || task.frames < 1 || task.frames > 60 * 60 * 5) throw new Error("Nombre d'images invalide.");
+  const o = task.output;
+  if (!o || !Number.isInteger(o.width) || !Number.isInteger(o.height) || o.width < 16 || o.height < 16 || o.width > 3840 || o.height > 3840) {
+    throw new Error("Taille de sortie invalide.");
+  }
   if (task.mode === "chunk") {
     const r = task.range;
     if (!r || !Number.isInteger(r.start) || !Number.isInteger(r.end) || r.start < 0 || r.end <= r.start || r.end > task.frames) {
@@ -192,9 +198,12 @@ const videoArgs = (task) => [
   "-f", "image2pipe", "-framerate", String(task.fps || 30), "-c:v", QUALITY.capture === "png" ? "png" : "mjpeg", "-i", "-",
 ];
 const scale = (task) => `[0:v]scale=${task.output.width}:${task.output.height}:flags=lanczos,setsar=1[v]`;
-const x264 = [
+// En 4K, chaque défaut est 4 fois plus petit à l'écran : CRF 18 suffit et garde des fichiers raisonnables.
+const x264 = (task) => [
   "-c:v", "libx264", "-preset", QUALITY.preset, ...(QUALITY.tune ? ["-tune", QUALITY.tune] : []),
-  ...(QUALITY.params ? ["-x264-params", QUALITY.params] : []), "-crf", QUALITY.crf, "-pix_fmt", QUALITY.pixFmt,
+  ...(QUALITY.params ? ["-x264-params", QUALITY.params] : []),
+  "-crf", process.env.RENDER_CRF || (task.output.width * task.output.height > 2_100_000 ? "18" : QUALITY.crf),
+  "-pix_fmt", QUALITY.pixFmt,
 ];
 
 /** Vidéo complète (audio compris) sur cette machine. */
@@ -204,7 +213,7 @@ async function runFull(task, out, timing) {
     [
       ...videoArgs(task), ...task.audio.inputs,
       "-filter_complex", `${scale(task)}${task.audio.filter}`,
-      "-map", "[v]", ...task.audio.map, ...x264, ...task.audio.codec,
+      "-map", "[v]", ...task.audio.map, ...x264(task), ...task.audio.codec,
       "-t", String(task.frames / fps), "-movflags", "+faststart", out,
     ],
     true
@@ -223,7 +232,7 @@ async function runFull(task, out, timing) {
 async function runChunk(task, out, timing) {
   const { start, end } = task.range;
   const ffmpeg = runFfmpeg(
-    [...videoArgs(task), "-filter_complex", scale(task), "-map", "[v]", ...x264, "-frames:v", String(end - start), "-an", out],
+    [...videoArgs(task), "-filter_complex", scale(task), "-map", "[v]", ...x264(task), "-frames:v", String(end - start), "-an", out],
     true
   );
   await renderFrames(task, start, end, ffmpeg, timing).catch((e) => {

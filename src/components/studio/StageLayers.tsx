@@ -54,14 +54,14 @@ export default function StageLayers({
 }
 
 /**
- * Instants des échantillons du flou de mouvement : obturation de 360° (une image à 30 i/s),
+ * Instants des échantillons du flou de mouvement : obturation de 360° (une image : 1/30 s, ou 1/60 s en 60 i/s),
  * 4 échantillons en plus de l'instant courant, répartis vers l'arrière.
  */
 export const MOTION_BLUR_SAMPLES = 4;
 /** Échantillons actifs pendant la lecture dans le Studio. */
 const LIVE_BLUR_SAMPLES = 2;
-function blurSamples(localTime: number): number[] {
-  const shutter = 1 / 30;
+function blurSamples(localTime: number, fps = 30): number[] {
+  const shutter = 1 / fps;
   const out: number[] = [];
   for (let k = 1; k <= MOTION_BLUR_SAMPLES; k++) out.push(Math.max(0, localTime - (shutter * k) / MOTION_BLUR_SAMPLES));
   return out;
@@ -153,7 +153,7 @@ function SceneLayers({
                   {/* Flou de mouvement : instants antérieurs empilés. La couche n° i (0 = l'instant
                    * courant, en dessous) a une opacité 1/(i+1) : le résultat est la moyenne des instants. */}
                   {element.motionBlur && !noBlur
-                    ? blurSamples(localTime).map((t, i) => {
+                    ? blurSamples(localTime, runtime.fps).map((t, i) => {
                         // Lecture : 2 échantillons suffisent (les autres restent chargés mais figés et cachés) ;
                         // qualité complète à l'arrêt et à l'export.
                         const off = lightBlur && i >= LIVE_BLUR_SAMPLES;

@@ -36,8 +36,11 @@ export default function RenderStage({
   project,
   customTemplates,
   mediaUrls = {},
+  fps = 30,
 }: {
   project: StudioProject;
+  /** Cadence de l'export : règle l'obturation du flou de mouvement (une image). */
+  fps?: number;
   customTemplates: StudioCustomTemplateInput[];
   mediaUrls?: Record<string, string>;
 }) {
@@ -122,7 +125,7 @@ export default function RenderStage({
       ready: true,
       incompatible: incompatibleTemplates,
       duration: projectDuration(project),
-      fps: project.fps,
+      fps,
       width: project.width,
       height: project.height,
       seek: (t: number) =>
@@ -144,7 +147,7 @@ export default function RenderStage({
       );
       api.ready = true;
     })();
-  }, [registered, project, incompatibleTemplates]);
+  }, [registered, project, incompatibleTemplates, fps]);
 
   return (
     <div
@@ -152,7 +155,7 @@ export default function RenderStage({
       style={{ width: size.width, height: size.height, background: "#000" }}
       data-render-stage
     >
-      <MediaRuntimeContext.Provider value={{ urls: mediaUrls, deterministic: true, playing: false }}>
+      <MediaRuntimeContext.Provider value={{ urls: mediaUrls, deterministic: true, playing: false, fps }}>
         {registered ? <StageLayers project={project} time={time} /> : null}
       </MediaRuntimeContext.Provider>
     </div>

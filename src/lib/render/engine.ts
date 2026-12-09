@@ -14,7 +14,7 @@ import { signRenderToken } from "./token";
 import { projectDuration } from "@/lib/studio/project-model";
 import { downloadMedia, signedMediaUrls } from "@/lib/media/server";
 import { invokeRenderLambda, lambdaEnabled, type RenderTask } from "./lambda";
-import { exportLimitMessage, exportTooLong, planChunks } from "./limits";
+import { exportLimitMessage, exportTooLong, normalizeExportOptions, planChunks, resolutionScale, type ExportOptions } from "./limits";
 
 /**
  * Moteur de rendu vidéo (serveur) :
@@ -46,6 +46,9 @@ export interface RenderJob {
   width?: number;
   height?: number;
   duration?: number;
+  /** Images par seconde (30 ou 60) et facteur de taille (1 = 1080p, 2 = 4K). */
+  fps?: number;
+  scale?: number;
   /** Rendu effectué par AWS Lambda (progression reçue par /progress). */
   lambda?: boolean;
   sizeBytes?: number;
@@ -152,7 +155,7 @@ function baseUrl(): string {
   );
 }
 
-async function openStage(projectId: string, scale?: number) {
+async function openStage(projectId: string, scale?: number, fps = 30) {
   const stored = await loadStoredProject(projectId);
   if (!stored) throw new Error(`Projet introuvable : ${projectId}`);
   const size = renderStageSize(stored.project);
@@ -164,7 +167,7 @@ async function openStage(projectId: string, scale?: number) {
     deviceScaleFactor: scale ?? size.deviceScaleFactor,
   });
   const page = await context.newPage();
-  const url = `${baseUrl()}/render/${encodeURIComponent(projectId)}?k=${signRenderToken("render", projectId)}`;
+  const url = `${baseUrl()}/render/${encodeURIComponent(projectId)}?k=${signRenderToken("render", projectId)}${fps === 60 ? "&fps=60" : ""}`;
   const response = await page.goto(url, { waitUntil: "networkidle", timeout: 60_000 });
   if (!response || response.status() >= 400) {
     await context.close();
@@ -224,8 +227,8 @@ async function persistJob(job: RenderJob) {
         user_id: job.userId,
         status: job.status,
         format: "mp4",
-        resolution: "1080p",
-        fps: 30,
+        resolution: (job.scale ?? 1) > 1 ? "4k" : "1080p",
+        fps: job.fps ?? 30,
         storage_path: job.storagePath ?? null,
         error: job.error?.slice(0, 500) ?? null,
         updated_at: new Date().toISOString(),
@@ -238,7 +241,9 @@ async function persistJob(job: RenderJob) {
 }
 
 /** Démarre (en file d'attente) le rendu MP4 d'un projet enregistré. */
-export async function startRender(projectId: string): Promise<RenderJob> {
+export async function startRender(projectId: string, requested?: Partial<ExportOptions>): Promise<RenderJob> {
+  const options = normalizeExportOptions(requested);
+  const scale = resolutionScale(options);
   const stored = await loadStoredProject(projectId);
   if (!stored) throw new Error(`Projet introuvable dans le cloud : ${projectId}`);
   const duration = projectDuration(stored.project);
@@ -249,11 +254,13 @@ export async function startRender(projectId: string): Promise<RenderJob> {
     userId: stored.userId,
     status: "pending",
     progress: 0,
-    frames: Math.max(1, Math.round(duration * 30)),
+    frames: Math.max(1, Math.round(duration * options.fps)),
     framesDone: 0,
-    width: stored.project.width,
-    height: stored.project.height,
+    width: stored.project.width * scale,
+    height: stored.project.height * scale,
     duration,
+    fps: options.fps,
+    scale,
   };
   jobs.set(job.id, job);
   await persistJob(job);
@@ -345,16 +352,21 @@ async function buildLambdaTasks(job: RenderJob, project: import("@/lib/studio/pr
   const base = {
     v: 1 as const,
     jobId: job.id,
-    renderUrl: `${site}/render/${encodeURIComponent(job.projectId)}?k=${signRenderToken("render", job.projectId)}`,
+    renderUrl: `${site}/render/${encodeURIComponent(job.projectId)}?k=${signRenderToken("render", job.projectId)}${job.fps === 60 ? "&fps=60" : ""}`,
     progressUrl: `${site}/api/studio/render/${job.id}/progress?k=${signRenderToken("progress", job.id)}`,
     frames: job.frames,
-    fps: 30,
-    viewport: { width: Math.round(size.width), height: Math.round(size.height), deviceScaleFactor: size.deviceScaleFactor },
+    fps: job.fps ?? 30,
+    viewport: {
+      width: Math.round(size.width),
+      height: Math.round(size.height),
+      deviceScaleFactor: size.deviceScaleFactor * (job.scale ?? 1),
+    },
     output: { width: job.width ?? project.width, height: job.height ?? project.height },
   };
   // RENDER_MAX_CHUNKS : réduit le parallélisme (quota AWS, comparaison) ; 1 = rendu d'un seul tenant.
   const maxChunks = Number(process.env.RENDER_MAX_CHUNKS) || undefined;
-  const ranges = planChunks(job.frames, maxChunks);
+  // Une image 4K coûte environ 2,5 images 1080p à capturer.
+  const ranges = planChunks(job.frames, { fps: job.fps ?? 30, weight: (job.scale ?? 1) > 1 ? 2.5 : 1, maxChunks });
   if (ranges.length === 1) {
     return [{ ...base, mode: "full", audio: await lambdaAudio(project, site), upload: await signedUpload(job.storagePath) }];
   }
@@ -400,7 +412,7 @@ async function maybeMerge(job: RenderJob, chunks: number) {
       jobId: job.id,
       progressUrl: `${site}/api/studio/render/${job.id}/progress?k=${signRenderToken("progress", job.id)}`,
       frames: job.frames,
-      fps: 30,
+      fps: job.fps ?? 30,
       viewport: { width: 1, height: 1, deviceScaleFactor: 1 },
       output: { width: job.width ?? stored.project.width, height: job.height ?? stored.project.height },
       parts: signed.map((x) => x.signedUrl as string),
@@ -439,8 +451,19 @@ export async function applyLambdaProgress(
       const client = await adminSupabase();
       const { data } = await client.from("studio_renders").select("*").eq("id", renderId).maybeSingle();
       if (!data) return false;
-      const row = data as { id: string; project_id: string; user_id: string; status: RenderStatus };
-      job = { id: row.id, projectId: row.project_id, userId: row.user_id, status: row.status, progress: 0, frames: num(update.frames) ?? 0, framesDone: 0, lambda: true };
+      const row = data as { id: string; project_id: string; user_id: string; status: RenderStatus; fps?: number | null; resolution?: string | null };
+      job = {
+        id: row.id,
+        projectId: row.project_id,
+        userId: row.user_id,
+        status: row.status,
+        progress: 0,
+        frames: num(update.frames) ?? 0,
+        framesDone: 0,
+        lambda: true,
+        fps: row.fps === 60 ? 60 : 30,
+        scale: row.resolution === "4k" ? 2 : 1,
+      };
       job.storagePath = renderStoragePath(job);
       jobs.set(job.id, job);
     } catch {
@@ -531,20 +554,23 @@ async function runRender(job: RenderJob) {
   const out = path.join(dir, `${job.id}.mp4`);
   let stage: Awaited<ReturnType<typeof openStage>> | null = null;
   try {
-    stage = await openStage(job.projectId);
+    const fps = job.fps ?? 30;
+    const projectForSize = await loadStoredProject(job.projectId);
+    const stageScale = projectForSize ? renderStageSize(projectForSize.project).deviceScaleFactor * (job.scale ?? 1) : undefined;
+    stage = await openStage(job.projectId, stageScale, fps);
     const { page } = stage;
     const audioArgs = await prepareAudio(stage.stored.project, localAudioSources(dir, job.id));
     const ffmpeg = spawn(
       await ffmpegPath(),
       [
         "-y", "-loglevel", "error",
-        "-f", "image2pipe", "-framerate", "30", "-c:v", "png", "-i", "-",
+        "-f", "image2pipe", "-framerate", String(fps), "-c:v", "png", "-i", "-",
         ...audioArgs.inputs,
         "-filter_complex", `[0:v]scale=${job.width}:${job.height}:flags=lanczos,setsar=1[v]${audioArgs.filter}`,
         "-map", "[v]", ...audioArgs.map,
         "-c:v", "libx264", "-preset", "medium", "-x264-params", "aq-mode=3", "-crf", "16", "-pix_fmt", "yuv420p",
         ...audioArgs.codec,
-        "-t", String(job.frames / 30),
+        "-t", String(job.frames / fps),
         "-movflags", "+faststart", out,
       ],
       { stdio: ["pipe", "ignore", "pipe"] }
@@ -572,7 +598,7 @@ async function runRender(job: RenderJob) {
     const scale = await page.evaluate(() => window.devicePixelRatio);
     const clip = { x: box.x, y: box.y, width: box.width, height: box.height, scale };
     for (let i = 0; i < job.frames; i += 1) {
-      await page.evaluate((t) => window.__mgsiRender!.seek(t), i / 30);
+      await page.evaluate((t) => window.__mgsiRender!.seek(t), i / fps);
       const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip, optimizeForSpeed: true });
       const frame = Buffer.from(data, "base64");
       await write(frame);

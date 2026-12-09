@@ -4,9 +4,16 @@
  */
 export const MAX_EXPORT_SECONDS = 120;
 
-/** Rendu en parallèle : au plus 10 machines, au moins 45 images (1,5 s) par morceau. */
-export const MAX_RENDER_CHUNKS = 10;
-export const MIN_CHUNK_FRAMES = 45;
+/**
+ * Rendu en parallèle : 10 machines en temps normal, jusqu'à 20 pour les exports lourds
+ * (60 i/s, 4K) afin que chaque machine reste loin de sa limite de 15 min ;
+ * au moins 1,5 s de vidéo par morceau.
+ */
+export const BASE_RENDER_CHUNKS = 10;
+export const MAX_RENDER_CHUNKS = 20;
+export const MIN_CHUNK_SECONDS = 1.5;
+/** Travail maximal par machine, en images 1080p (une image 4K pèse environ 2,5 images 1080p). */
+export const MAX_CHUNK_WORK = 360;
 
 export function exportTooLong(durationSeconds: number): boolean {
   return durationSeconds > MAX_EXPORT_SECONDS + 0.01;
@@ -17,9 +24,30 @@ export function exportLimitMessage(durationSeconds: number): string {
   return `La vidéo dure ${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s : l'export est limité à 2 minutes pour l'instant. Raccourcissez-la pour l'exporter.`;
 }
 
+/** Qualité de l'export : 1080p ou 4K (texte plus net), 30 ou 60 images par seconde. */
+export interface ExportOptions {
+  fps: 30 | 60;
+  resolution: "1080p" | "4k";
+}
+
+/** Valeurs sûres ; la 4K se fait en 30 i/s (le 60 i/s en 4K serait trop long à rendre). */
+export function normalizeExportOptions(input: { fps?: unknown; resolution?: unknown } | null | undefined): ExportOptions {
+  const resolution = input?.resolution === "4k" ? "4k" : "1080p";
+  const fps = input?.fps === 60 && resolution !== "4k" ? 60 : 30;
+  return { fps, resolution };
+}
+
+/** Facteur de taille de sortie (1 = format du projet, 2 = 4K). */
+export const resolutionScale = (o: ExportOptions) => (o.resolution === "4k" ? 2 : 1);
+
 /** Découpe [0, frames) en plages contiguës de tailles proches. */
-export function planChunks(frames: number, maxChunks = MAX_RENDER_CHUNKS): { start: number; end: number }[] {
-  const count = Math.max(1, Math.min(maxChunks, MAX_RENDER_CHUNKS, Math.floor(frames / MIN_CHUNK_FRAMES)));
+export function planChunks(
+  frames: number,
+  { fps = 30, weight = 1, maxChunks = MAX_RENDER_CHUNKS }: { fps?: number; weight?: number; maxChunks?: number } = {}
+): { start: number; end: number }[] {
+  const byLength = Math.min(BASE_RENDER_CHUNKS, Math.floor(frames / Math.round(MIN_CHUNK_SECONDS * fps)));
+  const byWork = Math.ceil((frames * weight) / MAX_CHUNK_WORK);
+  const count = Math.max(1, Math.min(maxChunks, MAX_RENDER_CHUNKS, Math.max(byLength, byWork)));
   const ranges: { start: number; end: number }[] = [];
   for (let i = 0; i < count; i += 1) {
     ranges.push({ start: Math.round((i * frames) / count), end: Math.round(((i + 1) * frames) / count) });

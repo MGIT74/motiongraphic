@@ -15,6 +15,8 @@ export interface MediaRuntime {
   playing: boolean;
   /** Aperçu léger (réglage du Studio) : pas de flou de mouvement à l'écran ; l'export reste complet. */
   lite?: boolean;
+  /** Cadence (rendu MP4) : l'obturation du flou de mouvement dure une image. */
+  fps?: number;
 }
 
 export const MediaRuntimeContext = createContext<MediaRuntime>({ urls: {}, deterministic: false, playing: false });
