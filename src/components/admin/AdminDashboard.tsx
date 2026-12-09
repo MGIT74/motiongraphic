@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { CircleAlert, Loader2, Pencil, Plus, Power, Trash2, Eye, LayoutDashboard, Layers3, FolderOpen, BarChart3, ExternalLink, TrendingUp, Copy, Activity, ArrowUpRight, Film , Code2, Clapperboard, Users, Plug, Settings } from "lucide-react";
-import BrandMark from "@/components/brand/LogoMark";
+import { useRouter } from "next/navigation";
+import { CircleAlert, Loader2, Pencil, Plus, Power, Trash2, Eye, Layers3, ExternalLink, TrendingUp, Copy, Activity, ArrowUpRight, Film } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 import AdminPresetsPanel from "./AdminPresetsPanel";
 import { AdminTemplateCard, AdminTemplateThumb } from "./AdminTemplateCard";
@@ -106,12 +106,24 @@ function editorFromRow(row: AnimationRowMapped): EditorState {
 /** Tableau de bord admin : opérations via le client navigateur "anon" —
  * les autorisations réelles sont appliquées par les politiques RLS
  * (voir supabase/migrations/0001_init.sql). */
-export default function AdminDashboard({ isAdmin }: { isAdmin: boolean }) {
+export type AdminTab = "overview" | "templates" | "categories" | "analytics" | "lab";
+
+/** Adresse de chaque onglet : une page par menu de l'administration. */
+export const ADMIN_TAB_PATHS: Record<AdminTab, string> = {
+  overview: "/admin",
+  templates: "/admin/templates",
+  categories: "/admin/categories",
+  analytics: "/admin/statistiques",
+  lab: "/admin/lab",
+};
+
+export default function AdminDashboard({ isAdmin, tab }: { isAdmin: boolean; tab: AdminTab }) {
+  const router = useRouter();
+  const setTab = (next: AdminTab) => router.push(ADMIN_TAB_PATHS[next]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [rows, setRows] = useState<AnimationRowMapped[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [tab, setTab] = useState<"overview" | "templates" | "categories" | "analytics" | "lab">("overview");
   const [copyStats, setCopyStats] = useState<{ animation_id: string; event_type: string; created_at: string }[]>([]);
   const [analyticsReady, setAnalyticsReady] = useState(false);
   const [editor, setEditor] = useState<EditorState | null>(null);
@@ -354,12 +366,8 @@ export default function AdminDashboard({ isAdmin }: { isAdmin: boolean }) {
   }
 
   return (
-    <div className="admin-shell">
-      <div className="w-full max-w-none px-4 py-6 sm:px-6 lg:px-8 2xl:px-10">
-      <div className="mb-7 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-line bg-surface px-5 py-4">
-        <div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-xl bg-ink text-black"><BrandMark className="h-4 w-7" /></div><div><p className="text-base font-bold text-ink">MotionGraphic<span className="text-accent">.si</span></p><p className="text-xs text-muted">Espace administrateur</p></div></div>
-        <span className="text-xs text-muted">Administration · Gestion du catalogue</span>
-      </div>
+    <>
+        <div className="min-w-0 space-y-6">
       {message ? (
         <p
           className={`flex items-start gap-2 rounded-2xl border px-4 py-3 text-sm ${
@@ -373,33 +381,6 @@ export default function AdminDashboard({ isAdmin }: { isAdmin: boolean }) {
           {message.text}
         </p>
       ) : null}
-
-      <div className="grid gap-6 lg:grid-cols-[235px_minmax(0,1fr)]">
-        <aside className="admin-panel h-fit p-3 lg:sticky lg:top-6">
-          <p className="px-3 py-3 text-[10px] font-semibold uppercase tracking-widest text-muted">Workspace</p>
-          {([
-            ["overview", "Vue d’ensemble", LayoutDashboard],
-            ["templates", "Templates", Layers3],
-            ["categories", "Catégories", FolderOpen],
-            ["analytics", "Statistiques", BarChart3],
-          ] as const).map(([key, label, Icon]) => (
-            <button key={key} type="button" onClick={() => setTab(key)}
-              className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm transition-colors ${tab === key ? "admin-nav-active" : "text-muted hover:bg-elevated hover:text-ink"}`}>
-              <Icon className="h-4 w-4" /> {label}
-            </button>
-          ))}
-          <button type="button" onClick={() => setTab("lab")}
-            className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm transition-colors ${tab === "lab" ? "admin-nav-active" : "text-muted hover:bg-elevated hover:text-ink"}`}>
-            <Code2 className="h-4 w-4" /> Template Lab
-          </button>
-          <a href="/studio" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-muted transition-colors hover:bg-elevated hover:text-ink"><Clapperboard className="h-4 w-4" /> Studio</a>
-          <a href="/admin/users" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-muted transition-colors hover:bg-elevated hover:text-ink"><Users className="h-4 w-4" /> Gestion des utilisateurs</a>
-          <a href="/admin/galerie" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-muted transition-colors hover:bg-elevated hover:text-ink"><Film className="h-4 w-4" /> Galerie du site</a>
-          <a href="/admin/exports" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-muted transition-colors hover:bg-elevated hover:text-ink"><Activity className="h-4 w-4" /> Exports vidéo</a>
-          <a href="/admin/parametres" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-muted transition-colors hover:bg-elevated hover:text-ink"><Settings className="h-4 w-4" /> Paramètres du site</a>
-          <a href="/settings/mcp" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-muted transition-colors hover:bg-elevated hover:text-ink"><Plug className="h-4 w-4" /> Connexions MCP</a>
-        </aside>
-        <div className="min-w-0 space-y-6">
           {tab === "overview" || tab === "analytics" ? (
             <section className="space-y-5">
               <div className="flex flex-wrap items-end justify-between gap-4">
@@ -568,7 +549,6 @@ export default function AdminDashboard({ isAdmin }: { isAdmin: boolean }) {
       ) : null}
 
         </div>
-      </div>
       {editor ? (
         <TemplateEditor
           editor={editor}
@@ -579,8 +559,7 @@ export default function AdminDashboard({ isAdmin }: { isAdmin: boolean }) {
           onSave={saveTemplate}
         />
       ) : null}
-      </div>
-    </div>
+    </>
   );
 }
 
