@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { rememberBaseUrl, startRender } from "@/lib/render/engine";
+import { RenderForbiddenError, rememberBaseUrl, startRender } from "@/lib/render/engine";
+import { checkUserRenderLimits } from "@/lib/render/user-limits";
 import { normalizeExportOptions } from "@/lib/render/limits";
 import { authorizeRender, requestOrigin } from "./auth";
 
@@ -15,13 +16,13 @@ export async function POST(request: NextRequest) {
   if (typeof body.project_id !== "string" || !body.project_id) {
     return NextResponse.json({ error: "project_id requis." }, { status: 400 });
   }
+  const limit = await checkUserRenderLimits(auth.userId);
+  if (!limit.ok) return NextResponse.json({ error: limit.message, code: "RENDER_LIMIT" }, { status: 429 });
   try {
-    const job = await startRender(body.project_id, normalizeExportOptions(body));
-    if (job.userId !== auth.userId && auth.userId) {
-      return NextResponse.json({ error: "Projet d'un autre utilisateur." }, { status: 403 });
-    }
+    const job = await startRender(body.project_id, normalizeExportOptions(body), auth.userId || undefined);
     return NextResponse.json({ render_id: job.id, status: job.status, frames: job.frames }, { status: 202 });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+    const status = error instanceof RenderForbiddenError ? 403 : 400;
+    return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status });
   }
 }

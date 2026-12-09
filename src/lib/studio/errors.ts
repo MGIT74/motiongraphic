@@ -15,6 +15,18 @@ export interface FriendlyError {
 
 const RULES: { test: RegExp; title: string; hint: string; retryable?: boolean; contexts?: ErrorContext[] }[] = [
   {
+    test: /déjà un export en cours|déjà \d+ exports en cours/i,
+    title: "Un export est déjà en cours",
+    hint: "Attendez la fin de votre export en cours (bouton de progression en haut à droite), puis relancez.",
+    contexts: ["export"],
+  },
+  {
+    test: /Limite atteinte : \d+ exports par heure/i,
+    title: "Limite d'exports atteinte",
+    hint: "Vous avez atteint le nombre d'exports autorisés par heure. Le message indique quand vous pourrez relancer.",
+    contexts: ["export"],
+  },
+  {
     test: /export est limité à 2 minutes/i,
     title: "Vidéo trop longue (2 min max)",
     hint: "L'export MP4 est limité à 2 minutes pour l'instant. Raccourcissez ou supprimez des scènes, puis relancez l'export.",

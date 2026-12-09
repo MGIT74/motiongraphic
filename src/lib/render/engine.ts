@@ -59,6 +59,14 @@ export interface RenderJob {
   merging?: boolean;
   /** Sérialise les fins de morceaux (deux morceaux peuvent finir en même temps). */
   mergeLock?: Promise<void>;
+  /** File d'attente : machines AWS prévues, lancement effectif, morceaux terminés. */
+  machines?: number;
+  dispatched?: boolean;
+  chunksDone?: Set<number>;
+  /** Temps-machine AWS cumulé (s), pour le suivi des coûts. */
+  machineSeconds?: number;
+  /** Dernier signe de vie (ms) : détecte un rendu bloqué. */
+  lastSeen?: number;
 }
 
 const BUCKET = "studio-renders";
@@ -237,32 +245,46 @@ export async function ffmpegPath(): Promise<string> {
 async function persistJob(job: RenderJob) {
   try {
     const client = await adminSupabase();
-    await client.from("studio_renders").upsert(
+    const base = {
+      id: job.id,
+      project_id: job.projectId,
+      user_id: job.userId,
+      status: job.status,
+      format: "mp4",
+      resolution: (job.scale ?? 1) > 1 ? "4k" : "1080p",
+      fps: job.fps ?? 30,
+      storage_path: job.storagePath ?? null,
+      error: job.error?.slice(0, 500) ?? null,
+      updated_at: new Date().toISOString(),
+    };
+    // Colonnes de suivi (migration 0018) : si elles manquent encore, on enregistre l'essentiel.
+    const { error } = await client.from("studio_renders").upsert(
       {
-        id: job.id,
-        project_id: job.projectId,
-        user_id: job.userId,
-        status: job.status,
-        format: "mp4",
-        resolution: (job.scale ?? 1) > 1 ? "4k" : "1080p",
-        fps: job.fps ?? 30,
-        storage_path: job.storagePath ?? null,
-        error: job.error?.slice(0, 500) ?? null,
-        updated_at: new Date().toISOString(),
+        ...base,
+        started_at: job.dispatched ? (job.startedAt ?? new Date().toISOString()) : null,
+        finished_at: job.finishedAt ?? null,
+        video_seconds: job.duration ?? null,
+        machine_seconds: job.machineSeconds ? Math.round(job.machineSeconds) : null,
+        chunks: job.chunks ?? (job.dispatched ? 1 : null),
       },
       { onConflict: "id" }
     );
+    if (error) await client.from("studio_renders").upsert(base, { onConflict: "id" });
   } catch {
     // Table indisponible : l'état reste en mémoire (perdu au redémarrage).
   }
 }
 
 /** Démarre (en file d'attente) le rendu MP4 d'un projet enregistré. */
-export async function startRender(projectId: string, requested?: Partial<ExportOptions>): Promise<RenderJob> {
+export class RenderForbiddenError extends Error {}
+
+export async function startRender(projectId: string, requested?: Partial<ExportOptions>, ownerId?: string): Promise<RenderJob> {
   const options = normalizeExportOptions(requested);
   const scale = resolutionScale(options);
   const stored = await loadStoredProject(projectId);
   if (!stored) throw new Error(`Projet introuvable dans le cloud : ${projectId}`);
+  // Vérifié AVANT la mise en file : on ne rend jamais le projet d'un autre utilisateur.
+  if (ownerId && stored.userId !== ownerId) throw new RenderForbiddenError("Projet d'un autre utilisateur.");
   const duration = projectDuration(stored.project);
   if (exportTooLong(duration)) throw new Error(exportLimitMessage(duration));
   const job: RenderJob = {
@@ -280,23 +302,171 @@ export async function startRender(projectId: string, requested?: Partial<ExportO
     scale,
   };
   jobs.set(job.id, job);
-  await persistJob(job);
   if (lambdaEnabled()) {
-    // AWS Lambda : chaque export a sa propre machine, sans file d'attente sur ce serveur.
+    // AWS Lambda : l'export entre dans la file ; il part dès que des machines sont libres.
     job.lambda = true;
-    try {
-      const tasks = await buildLambdaTasks(job, stored.project);
-      await Promise.all(tasks.map((task) => invokeRenderLambda(task)));
-    } catch (error) {
-      job.status = "error";
-      job.error = error instanceof Error ? error.message : String(error);
-      job.finishedAt = new Date().toISOString();
-      await persistJob(job);
-    }
+    job.machines = plannedChunks(job).length;
+    await persistJob(job);
+    waiting.push(job.id);
+    await pump();
     return job;
   }
+  await persistJob(job);
   queue = queue.then(() => runRender(job)).catch(() => undefined);
   return job;
+}
+
+/* ------------------------------------------------------------------ */
+/* File d'attente des exports AWS Lambda                               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Machines AWS utilisables en même temps (quota « Concurrent executions » du compte).
+ * Un export n'est lancé que si toutes ses machines sont libres : au-delà, il attend son
+ * tour au lieu d'être mis en attente chez AWS (où il serait abandonné au bout de 15 min).
+ */
+export function renderCapacity(): number {
+  return Math.max(1, Math.floor(Number(process.env.RENDER_LAMBDA_CAPACITY) || 10));
+}
+
+/** Coût de capture mesuré sur AWS (~0,32 s par image 1080p), arrondi ; démarrage d'une machine. */
+const SECONDS_PER_FRAME = 0.35;
+const MACHINE_STARTUP_SECONDS = 20;
+
+/** Exports en attente, dans l'ordre d'arrivée. */
+const waiting: string[] = [];
+
+/** Plages d'images d'un export, bornées par la capacité (jamais plus de machines que le quota). */
+function plannedChunks(job: RenderJob, maxChunks?: number) {
+  // RENDER_MAX_CHUNKS : réduit le parallélisme (comparaison) ; 1 = rendu d'un seul tenant.
+  const cap = Math.min(renderCapacity(), maxChunks ?? (Number(process.env.RENDER_MAX_CHUNKS) || Infinity));
+  // Une image 4K coûte environ 2,5 images 1080p à capturer.
+  return planChunks(job.frames, { fps: job.fps ?? 30, weight: (job.scale ?? 1) > 1 ? 2.5 : 1, maxChunks: cap });
+}
+
+/** Machines occupées par un export lancé et pas encore terminé. */
+function busyMachinesOf(job: RenderJob): number {
+  if (!job.dispatched || job.status === "done" || job.status === "error") return 0;
+  if (job.chunks && job.chunks > 1) return job.chunks - (job.chunksDone?.size ?? 0) + (job.merging ? 1 : 0);
+  return 1;
+}
+
+export function busyMachines(): number {
+  let n = 0;
+  for (const job of jobs.values()) if (job.lambda) n += busyMachinesOf(job);
+  return n;
+}
+
+/** Temps-machine estimé (s) d'un export, et ce qu'il en reste. */
+function workSeconds(job: RenderJob): number {
+  const weight = (job.scale ?? 1) > 1 ? 2.5 : 1;
+  return job.frames * weight * SECONDS_PER_FRAME + (job.machines ?? 1) * MACHINE_STARTUP_SECONDS;
+}
+function remainingWork(job: RenderJob): number {
+  return workSeconds(job) * (1 - Math.min(1, job.progress));
+}
+
+/** Position dans la file (1 = le prochain) et attente estimée avant le lancement (s). */
+export function queueInfo(job: RenderJob): { position: number; waitSeconds: number } | null {
+  const index = waiting.indexOf(job.id);
+  if (index < 0) return null;
+  let work = 0;
+  for (const other of jobs.values()) if (other.lambda && other.dispatched && busyMachinesOf(other) > 0) work += remainingWork(other);
+  for (const id of waiting.slice(0, index)) {
+    const ahead = jobs.get(id);
+    if (ahead) work += workSeconds(ahead);
+  }
+  return { position: index + 1, waitSeconds: Math.max(5, Math.round(work / renderCapacity())) };
+}
+
+/** Lance un export de la file sur AWS Lambda. */
+async function dispatch(job: RenderJob) {
+  job.dispatched = true;
+  job.startedAt = new Date().toISOString();
+  job.lastSeen = Date.now();
+  try {
+    const stored = await loadStoredProject(job.projectId);
+    if (!stored) throw new Error("Projet introuvable dans le cloud.");
+    const tasks = await buildLambdaTasks(job, stored.project);
+    job.machines = tasks.length;
+    await persistJob(job);
+    await Promise.all(tasks.map((task) => invokeRenderLambda(task)));
+  } catch (error) {
+    job.status = "error";
+    job.error = error instanceof Error ? error.message : String(error);
+    job.finishedAt = new Date().toISOString();
+    await persistJob(job);
+  }
+}
+
+let pumping = false;
+/** Lance les exports en attente tant que des machines sont libres (strictement dans l'ordre). */
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  try {
+    expireStuckJobs();
+    while (waiting.length) {
+      const job = jobs.get(waiting[0]);
+      if (!job || job.status !== "pending") {
+        waiting.shift();
+        continue;
+      }
+      if (busyMachines() + (job.machines ?? 1) > renderCapacity()) break;
+      waiting.shift();
+      await dispatch(job);
+    }
+  } finally {
+    pumping = false;
+  }
+}
+
+/** Un export sans nouvelles depuis 16 min (limite Lambda : 15 min) libère ses machines. */
+function expireStuckJobs() {
+  const now = Date.now();
+  for (const job of jobs.values()) {
+    if (!job.lambda || !job.dispatched || job.status === "done" || job.status === "error") continue;
+    if (now - (job.lastSeen ?? now) > 16 * 60_000) {
+      job.status = "error";
+      job.error = "Rendu interrompu sur AWS (aucune nouvelle depuis 16 min). Relancez l'export.";
+      job.finishedAt = new Date().toISOString();
+      void persistJob(job);
+      void removeParts(job);
+    }
+  }
+}
+
+// Filet de sécurité : relance la file et détecte les rendus bloqués, même sans activité.
+const pumpTimer = setInterval(() => void pump(), 15_000);
+pumpTimer.unref?.();
+
+/** Exports d'un utilisateur en attente ou en cours (pour la limite par utilisateur). */
+export function activeRendersOf(userId: string): number {
+  let n = 0;
+  for (const job of jobs.values()) if (job.userId === userId && (job.status === "pending" || job.status === "running")) n += 1;
+  return n;
+}
+
+/** Vue d'ensemble pour l'admin. */
+export function renderQueueSnapshot() {
+  const live = [...jobs.values()]
+    .filter((j) => j.lambda && (j.status === "pending" || j.status === "running"))
+    .map((j) => ({
+      id: j.id,
+      userId: j.userId,
+      projectId: j.projectId,
+      status: j.status,
+      queued: !j.dispatched,
+      position: queueInfo(j)?.position ?? null,
+      waitSeconds: queueInfo(j)?.waitSeconds ?? null,
+      progress: Math.round(j.progress * 100),
+      machines: j.machines ?? 1,
+      busy: busyMachinesOf(j),
+      videoSeconds: j.duration ?? null,
+      fps: j.fps ?? 30,
+      startedAt: j.startedAt ?? null,
+    }));
+  return { capacity: renderCapacity(), busy: busyMachines(), queued: waiting.length, live };
 }
 
 /** Chemin du MP4 d'un rendu dans le bucket privé. */
@@ -380,10 +550,8 @@ async function buildLambdaTasks(job: RenderJob, project: import("@/lib/studio/pr
     },
     output: { width: job.width ?? project.width, height: job.height ?? project.height },
   };
-  // RENDER_MAX_CHUNKS : réduit le parallélisme (quota AWS, comparaison) ; 1 = rendu d'un seul tenant.
   const maxChunks = Number(process.env.RENDER_MAX_CHUNKS) || undefined;
-  // Une image 4K coûte environ 2,5 images 1080p à capturer.
-  const ranges = planChunks(job.frames, { fps: job.fps ?? 30, weight: (job.scale ?? 1) > 1 ? 2.5 : 1, maxChunks });
+  const ranges = plannedChunks(job, maxChunks);
   if (ranges.length === 1) {
     return [{ ...base, mode: "full", audio: await lambdaAudio(project, site), upload: await signedUpload(job.storagePath) }];
   }
@@ -454,13 +622,13 @@ export async function applyLambdaProgress(
     frames?: unknown;
     error?: unknown;
     sizeBytes?: unknown;
+    seconds?: unknown;
     chunk?: unknown;
     chunks?: unknown;
     merge?: unknown;
   }
 ): Promise<boolean | { upload: RenderTask["upload"] }> {
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
-  const int = (v: unknown) => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : undefined);
   let job = jobs.get(renderId);
   if (!job) {
     // Serveur redémarré pendant le rendu : l'état repart de la base.
@@ -488,6 +656,22 @@ export async function applyLambdaProgress(
     }
   }
   if (!job.lambda || job.status === "done" || job.status === "error") return false;
+  job.lastSeen = Date.now();
+  job.dispatched = true;
+  try {
+    return await applyProgress(job, update);
+  } finally {
+    // Des machines ont pu se libérer : on lance les exports suivants.
+    void pump();
+  }
+}
+
+async function applyProgress(
+  job: RenderJob,
+  update: Parameters<typeof applyLambdaProgress>[1]
+): Promise<boolean | { upload: RenderTask["upload"] }> {
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
+  const int = (v: unknown) => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : undefined);
   const chunk = int(update.chunk);
   const chunks = int(update.chunks);
   if (chunk !== undefined && chunks !== undefined && chunks > 1 && chunk < chunks) {
@@ -520,6 +704,8 @@ export async function applyLambdaProgress(
       await persistJob(job);
     }
     if (update.status === "chunk-done") {
+      (job.chunksDone ??= new Set()).add(chunk);
+      job.machineSeconds = (job.machineSeconds ?? 0) + (num(update.seconds) ?? 0);
       const current = job;
       current.mergeLock = (current.mergeLock ?? Promise.resolve()).then(() => maybeMerge(current, chunks)).catch(() => undefined);
       await current.mergeLock;
@@ -551,6 +737,7 @@ export async function applyLambdaProgress(
     job.progress = 1;
     job.framesDone = job.frames;
     job.sizeBytes = num(update.sizeBytes);
+    job.machineSeconds = (job.machineSeconds ?? 0) + (num(update.seconds) ?? 0);
     job.finishedAt = new Date().toISOString();
   } else if (update.status === "error") {
     job.status = "error";
@@ -747,33 +934,87 @@ export async function prepareAudio(project: import("@/lib/studio/project-model")
 }
 
 /** État d'un rendu + lien de téléchargement (signé) quand il est terminé. */
-export async function getRender(renderId: string): Promise<(RenderJob & { url?: string; sizeBytes?: number }) | null> {
+/** Position et attente estimée d'un export encore dans la file. */
+function queueFields(job: RenderJob): { queuePosition?: number; waitSeconds?: number } {
+  const info = job.lambda && !job.dispatched ? queueInfo(job) : null;
+  return info ? { queuePosition: info.position, waitSeconds: info.waitSeconds } : {};
+}
+
+/** Remet en file un export lu en base (le serveur a redémarré avant son lancement). */
+async function requeueFromRow(row: { id: string; project_id: string; user_id: string; fps?: number | null; resolution?: string | null }) {
+  const stored = await loadStoredProject(row.project_id);
+  if (!stored) return null;
+  const fps = row.fps === 60 ? 60 : 30;
+  const scale = row.resolution === "4k" ? 2 : 1;
+  const duration = projectDuration(stored.project);
+  const job: RenderJob = {
+    id: row.id,
+    projectId: row.project_id,
+    userId: row.user_id,
+    status: "pending",
+    progress: 0,
+    frames: Math.max(1, Math.round(duration * fps)),
+    framesDone: 0,
+    width: stored.project.width * scale,
+    height: stored.project.height * scale,
+    duration,
+    fps,
+    scale,
+    lambda: true,
+  };
+  job.machines = plannedChunks(job).length;
+  jobs.set(job.id, job);
+  waiting.push(job.id);
+  void pump();
+  return job;
+}
+
+export async function getRender(
+  renderId: string
+): Promise<(RenderJob & { url?: string; sizeBytes?: number; queuePosition?: number; waitSeconds?: number }) | null> {
   let job = jobs.get(renderId);
   if (!job) {
     try {
       const client = await adminSupabase();
       const { data } = await client.from("studio_renders").select("*").eq("id", renderId).maybeSingle();
       if (!data) return null;
-      const row = data as { id: string; project_id: string; user_id: string; status: RenderStatus; storage_path: string | null; error: string | null; updated_at?: string };
+      const row = data as {
+        id: string;
+        project_id: string;
+        user_id: string;
+        status: RenderStatus;
+        storage_path: string | null;
+        error: string | null;
+        updated_at?: string;
+        started_at?: string | null;
+        fps?: number | null;
+        resolution?: string | null;
+      };
+      // Export resté dans la file au redémarrage du serveur : il reprend sa place.
+      if (lambdaEnabled() && row.status === "pending" && row.started_at === null) {
+        const requeued = await requeueFromRow(row);
+        if (requeued) return { ...requeued, ...queueFields(requeued) };
+      }
       // Rendu Lambda en cours : il continue même si ce serveur a redémarré (15 min au plus).
       const recent = !!row.updated_at && Date.now() - Date.parse(row.updated_at) < 16 * 60_000;
       const alive = lambdaEnabled() && (row.status === "running" || row.status === "pending") && recent;
+      const interrupted = !alive && (row.status === "running" || row.status === "pending");
       job = {
         id: row.id,
         projectId: row.project_id,
         userId: row.user_id,
-        status: alive ? row.status : row.status === "running" ? "error" : row.status,
+        status: interrupted ? "error" : row.status,
         progress: row.status === "done" ? 1 : 0,
         frames: 0,
         framesDone: 0,
         storagePath: row.storage_path ?? undefined,
-        error: !alive && row.status === "running" ? "Rendu interrompu (redémarrage du serveur). Relancez-le." : row.error ?? undefined,
+        error: interrupted ? "Rendu interrompu (redémarrage du serveur). Relancez-le." : row.error ?? undefined,
       };
     } catch {
       return null;
     }
   }
-  if (job.status !== "done") return { ...job };
+  if (job.status !== "done") return { ...job, ...queueFields(job) };
   let url: string | undefined;
   if (job.storagePath) {
     try {
