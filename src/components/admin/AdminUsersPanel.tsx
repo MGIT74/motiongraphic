@@ -195,7 +195,7 @@ export default function AdminUsersPanel() {
             <option value="admin">Admin</option>
           </select>
           <button type="submit" disabled={busy}
-            className="rounded-lg bg-ink px-4 py-2 text-sm font-medium text-canvas disabled:opacity-50">
+            className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
             Envoyer l&apos;invitation
           </button>
         </form>
