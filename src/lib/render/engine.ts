@@ -209,6 +209,23 @@ export async function previewFrame(projectId: string, time: number, width = 960)
 /* Rendu MP4                                                           */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Positionne la scène ; une image « dégradée » passagère (calque animé retiré pendant
+ * qu'on l'attendait, au changement de scène) est simplement recalculée.
+ */
+async function seekStable(page: import("playwright-core").Page, t: number) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await page.evaluate((time) => window.__mgsiRender!.seek(time), t);
+      return;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (attempt >= 4 || !message.includes("FRAME_DÉGRADÉE")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 150 * attempt));
+    }
+  }
+}
+
 export async function ffmpegPath(): Promise<string> {
   if (process.env.FFMPEG_PATH && existsSync(process.env.FFMPEG_PATH)) return process.env.FFMPEG_PATH;
   const mod = (await import("ffmpeg-static")) as unknown as { default?: string } | string;
@@ -598,7 +615,7 @@ async function runRender(job: RenderJob) {
     const scale = await page.evaluate(() => window.devicePixelRatio);
     const clip = { x: box.x, y: box.y, width: box.width, height: box.height, scale };
     for (let i = 0; i < job.frames; i += 1) {
-      await page.evaluate((t) => window.__mgsiRender!.seek(t), i / fps);
+      await seekStable(page, i / fps);
       const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip, optimizeForSpeed: true });
       const frame = Buffer.from(data, "base64");
       await write(frame);

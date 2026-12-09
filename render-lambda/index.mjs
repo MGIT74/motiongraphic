@@ -126,6 +126,23 @@ function runFfmpeg(args, withStdin) {
   return { write, end: () => ffmpeg.stdin?.end(), done };
 }
 
+/**
+ * Positionne la scène ; une image « dégradée » passagère (calque animé retiré pendant
+ * qu'on l'attendait, au changement de scène) est simplement recalculée.
+ */
+async function seekStable(page, t) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await page.evaluate((time) => window.__mgsiRender.seek(time), t);
+      return;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (attempt >= 4 || !message.includes("FRAME_DÉGRADÉE")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 150 * attempt));
+    }
+  }
+}
+
 /** Ouvre la page de rendu et envoie les images [from, to) à ffmpeg. */
 async function renderFrames(task, from, to, ffmpeg, timing) {
   const browser = await playwright.launch({
@@ -159,7 +176,7 @@ async function renderFrames(task, from, to, ffmpeg, timing) {
     let lastReport = Date.now();
     for (let i = from; i < to; i += 1) {
       const a = Date.now();
-      await page.evaluate((t) => window.__mgsiRender.seek(t), i / fps);
+      await seekStable(page, i / fps);
       const b = Date.now();
       const { data } = await cdp.send(
         "Page.captureScreenshot",
