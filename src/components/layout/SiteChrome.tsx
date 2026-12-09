@@ -13,7 +13,8 @@ export default function SiteChrome({ children }: { children: React.ReactNode }) 
     pathname.startsWith("/admin/") ||
     pathname === "/studio" ||
     pathname.startsWith("/studio/") ||
-    pathname.startsWith("/render/");
+    pathname.startsWith("/render/") ||
+    pathname.startsWith("/dev/");
   return (
     <>
       {!appShell && <Header />}

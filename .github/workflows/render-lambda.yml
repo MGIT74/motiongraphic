@@ -1,0 +1,122 @@
+name: Rendu AWS Lambda
+
+# - Pull request touchant render-lambda/ : construit l'image (vérification, rien n'est envoyé à AWS).
+# - Bouton « Run workflow » (onglet Actions) : construit, envoie l'image dans ECR et crée ou met à jour
+#   la fonction Lambda. Secrets requis (Settings → Secrets and variables → Actions) :
+#   AWS_ACCESS_KEY_ID et AWS_SECRET_ACCESS_KEY (utilisateur IAM de déploiement, voir render-lambda/README.md).
+
+on:
+  pull_request:
+    paths:
+      - "render-lambda/**"
+      - ".github/workflows/render-lambda.yml"
+  workflow_dispatch:
+    inputs:
+      region:
+        description: "Région AWS"
+        default: "eu-west-3"
+        required: true
+      function_name:
+        description: "Nom de la fonction Lambda"
+        default: "motiongraphic-render"
+        required: true
+      memory_mb:
+        description: "Mémoire (Mo) — plus de mémoire = plus de processeur"
+        default: "4096"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construire l'image de rendu
+        run: docker build --platform linux/amd64 -t motiongraphic-render:test render-lambda
+      - name: Vérifier que la fonction démarre (émulateur Lambda inclus dans l'image)
+        run: |
+          docker run -d --rm --name render -p 9000:8080 motiongraphic-render:test
+          sleep 5
+          # Tâche volontairement invalide : la fonction doit répondre et la refuser proprement.
+          out=$(curl -s -X POST http://localhost:9000/2015-03-31/functions/function/invocations -d '{"v":0}')
+          echo "$out"
+          docker stop render
+          echo "$out" | grep -q "invalide"
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AWS_REGION: ${{ inputs.region }}
+      FUNCTION: ${{ inputs.function_name }}
+      REPO: motiongraphic-render
+      ROLE: motiongraphic-render-lambda
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ inputs.region }}
+
+      - name: Dépôt d'images ECR
+        run: |
+          aws ecr describe-repositories --repository-names "$REPO" >/dev/null 2>&1 || \
+            aws ecr create-repository --repository-name "$REPO" --image-scanning-configuration scanOnPush=true >/dev/null
+          # Garder seulement les 5 dernières images (coût de stockage minimal).
+          aws ecr put-lifecycle-policy --repository-name "$REPO" --lifecycle-policy-text \
+            '{"rules":[{"rulePriority":1,"description":"5 dernières","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":5},"action":{"type":"expire"}}]}' >/dev/null
+
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr
+
+      - name: Construire et envoyer l'image
+        id: image
+        run: |
+          uri="${{ steps.ecr.outputs.registry }}/$REPO:${GITHUB_SHA::12}"
+          docker build --platform linux/amd64 --provenance=false -t "$uri" render-lambda
+          docker push "$uri"
+          echo "uri=$uri" >> "$GITHUB_OUTPUT"
+
+      - name: Rôle d'exécution (journaux CloudWatch uniquement)
+        id: role
+        run: |
+          if ! arn=$(aws iam get-role --role-name "$ROLE" --query Role.Arn --output text 2>/dev/null); then
+            arn=$(aws iam create-role --role-name "$ROLE" --query Role.Arn --output text \
+              --assume-role-policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]}')
+            aws iam attach-role-policy --role-name "$ROLE" --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+            sleep 12 # propagation du rôle
+          fi
+          echo "arn=$arn" >> "$GITHUB_OUTPUT"
+
+      - name: Créer ou mettre à jour la fonction
+        run: |
+          if aws lambda get-function --function-name "$FUNCTION" >/dev/null 2>&1; then
+            aws lambda update-function-code --function-name "$FUNCTION" --image-uri "${{ steps.image.outputs.uri }}" >/dev/null
+            aws lambda wait function-updated-v2 --function-name "$FUNCTION"
+            aws lambda update-function-configuration --function-name "$FUNCTION" \
+              --memory-size "${{ inputs.memory_mb }}" --timeout 900 --ephemeral-storage Size=2048 >/dev/null
+          else
+            aws lambda create-function --function-name "$FUNCTION" --package-type Image \
+              --code ImageUri="${{ steps.image.outputs.uri }}" --role "${{ steps.role.outputs.arn }}" \
+              --architectures x86_64 --memory-size "${{ inputs.memory_mb }}" --timeout 900 \
+              --ephemeral-storage Size=2048 >/dev/null
+          fi
+          aws lambda wait function-updated-v2 --function-name "$FUNCTION"
+          # Un rendu échoué n'est jamais relancé automatiquement (pas de double rendu facturé).
+          aws lambda put-function-event-invoke-config --function-name "$FUNCTION" \
+            --maximum-retry-attempts 0 --maximum-event-age-in-seconds 900 >/dev/null
+
+      - name: Test de la fonction déployée
+        run: |
+          aws lambda invoke --function-name "$FUNCTION" --cli-binary-format raw-in-base64-out \
+            --payload '{"v":0}' /tmp/out.json >/dev/null || true
+          cat /tmp/out.json; echo
+          grep -q "invalide" /tmp/out.json
+          echo "Fonction prête : $FUNCTION ($AWS_REGION)"

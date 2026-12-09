@@ -22,7 +22,7 @@ export async function proxy(request: NextRequest) {
   const isAdmin = path === "/admin" || path.startsWith("/admin/");
   // Toutes les pages applicatives sont privées : ancienne galerie comprise.
   const isPrivate = !isHome && !isLogin && !path.startsWith("/api/") && path !== "/api" &&
-    !path.startsWith("/render/") && !path.startsWith("/.well-known/") &&
+    !path.startsWith("/render/") && !path.startsWith("/sfx/") && !path.startsWith("/.well-known/") &&
     path !== "/robots.txt" && path !== "/sitemap.xml";
 
   // Ne jamais intercepter le rendu signé, les API MCP ni les assets.
