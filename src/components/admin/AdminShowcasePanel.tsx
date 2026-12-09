@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, ExternalLink, Loader2, Pencil, Pin, PinOff, Trash2, Upload, Undo2, X } from "lucide-react";
+import { Check, ExternalLink, GitCompare, Loader2, Pencil, Pin, PinOff, Trash2, Upload, Undo2, X } from "lucide-react";
+import { PLATFORM_LABELS, type PostPlatform } from "@/lib/showcase/model";
 
 interface Item {
   id: string;
@@ -16,7 +17,16 @@ interface Item {
   video_bytes: number | null;
   sort_order: number;
   preview_url: string;
+  /** Migration 0019 : absents tant qu'elle n'est pas appliquée. */
+  made_with?: "studio" | "claude";
+  post_platform?: PostPlatform | null;
+  author_name?: string | null;
+  compare_with?: string | null;
+  remix_allowed?: boolean;
+  render_id?: string | null;
 }
+
+const itemName = (it: Item) => it.title || it.author_name || (it.author_handle ? `@${it.author_handle}` : "MotionGraphic");
 
 const PROMPT_LABEL = { main: "dans le post", comments: "en commentaire", separate: "post séparé" } as const;
 const TABS = [
@@ -49,9 +59,14 @@ export default function AdminShowcasePanel() {
     void load();
   }, [load]);
 
-  const act = async (id: string, action: string) => {
+  const act = async (id: string, action: string, extra?: Record<string, unknown>) => {
     setBusy(id);
-    const res = await fetch(`/api/admin/showcase/${id}`, action === "delete" ? { method: "DELETE" } : { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action }) });
+    const res = await fetch(
+      `/api/admin/showcase/${id}`,
+      action === "delete"
+        ? { method: "DELETE" }
+        : { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(action === "edit" ? extra : { action }) }
+    );
     const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!json.ok) setError(json.error ?? "Action impossible.");
     await load();
@@ -59,9 +74,17 @@ export default function AdminShowcasePanel() {
   };
 
   const shown = (items ?? []).filter((i) => i.status === tab);
+  const v19 = (items ?? []).some((i) => i.made_with !== undefined);
+  const published = (items ?? []).filter((i) => i.status === "published");
   return (
     <div className="mt-8">
       <AddOwnVideo onDone={load} />
+      {items && items.length && !v19 ? (
+        <p className="mt-4 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
+          Appliquez la migration <code>0019_showcase_studio_claude.sql</code> pour les badges « Studio + Claude » / « Claude seul », les liens de
+          tous les réseaux, les comparaisons et les publications depuis le Studio.
+        </p>
+      ) : null}
       {error ? <p className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</p> : null}
       <div className="mt-8 flex gap-2">
         {TABS.map((t) => {
@@ -84,11 +107,28 @@ export default function AdminShowcasePanel() {
               <video src={it.preview_url} className="aspect-video w-full bg-black object-contain" controls muted loop playsInline preload="metadata" />
               <div className="space-y-2 p-4 text-sm">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate font-semibold">{it.title || (it.author_handle ? `@${it.author_handle}` : "MotionGraphic")}</span>
-                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${it.source === "motiongraphic" ? "bg-accent/15 text-accent" : "bg-elevated text-muted"}`}>
-                    {it.source === "motiongraphic" ? "MotionGraphic" : "Communauté"}
+                  <span className="truncate font-semibold">{itemName(it)}</span>
+                  <span className="flex shrink-0 gap-1">
+                    {it.made_with ? (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${it.made_with === "studio" ? "bg-accent text-white" : "bg-amber-400/15 text-amber-200"}`}
+                        title={it.render_id ? "Publiée depuis un export du Studio (vérifié)" : undefined}
+                      >
+                        {it.made_with === "studio" ? `Studio + Claude${it.render_id ? " ✓" : ""}` : "Claude seul"}
+                      </span>
+                    ) : null}
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${it.source === "motiongraphic" ? "bg-accent/15 text-accent" : "bg-elevated text-muted"}`}>
+                      {it.source === "motiongraphic" ? "MotionGraphic" : "Communauté"}
+                    </span>
                   </span>
                 </div>
+                {it.author_name || it.remix_allowed ? (
+                  <p className="text-xs text-muted">
+                    {it.author_name ? `Par ${it.author_name}` : ""}
+                    {it.author_name && it.remix_allowed ? " · " : ""}
+                    {it.remix_allowed ? "« Utiliser ce modèle » autorisé" : ""}
+                  </p>
+                ) : null}
                 <p className="text-xs text-muted">
                   {new Date(it.created_at).toLocaleString("fr-FR")}
                   {it.video_bytes ? ` · ${(it.video_bytes / 1048576).toFixed(1)} Mo` : ""}
@@ -96,7 +136,8 @@ export default function AdminShowcasePanel() {
                 </p>
                 {it.post_url ? (
                   <a href={it.post_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
-                    Voir le post X (vérifier la vidéo et le prompt) <ExternalLink className="h-3 w-3" />
+                    Voir le post {it.post_platform ? PLATFORM_LABELS[it.post_platform] : "X"}
+                    {it.author_handle ? ` de @${it.author_handle}` : ""} (vérifier la vidéo et le prompt) <ExternalLink className="h-3 w-3" />
                   </a>
                 ) : null}
                 <div className="flex flex-wrap gap-2 pt-2">
@@ -113,6 +154,40 @@ export default function AdminShowcasePanel() {
                   {it.status === "pending" ? <Btn busy={busy === it.id} onClick={() => act(it.id, "reject")}><X className="h-3.5 w-3.5" /> Refuser</Btn> : null}
                   <Btn busy={busy === it.id} onClick={() => confirm("Supprimer définitivement cette vidéo ?") && act(it.id, "delete")}><Trash2 className="h-3.5 w-3.5" /> Supprimer</Btn>
                 </div>
+                {it.made_with ? (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3 text-xs">
+                    <label className="flex items-center gap-1.5 text-muted">
+                      Faite avec
+                      <select
+                        value={it.made_with}
+                        disabled={busy === it.id}
+                        onChange={(e) => act(it.id, "edit", { made_with: e.target.value })}
+                        className="h-7 rounded-md border border-line bg-background px-1.5 text-ink"
+                      >
+                        <option value="studio">Studio + Claude</option>
+                        <option value="claude">Claude seul</option>
+                      </select>
+                    </label>
+                    <label className="flex min-w-0 items-center gap-1.5 text-muted" title="Comparaison « même prompt, deux résultats » sur le site">
+                      <GitCompare className="h-3.5 w-3.5 shrink-0" />
+                      <select
+                        value={it.compare_with ?? ""}
+                        disabled={busy === it.id}
+                        onChange={(e) => act(it.id, "edit", { compare_with: e.target.value || null })}
+                        className="h-7 min-w-0 max-w-44 rounded-md border border-line bg-background px-1.5 text-ink"
+                      >
+                        <option value="">Pas de comparaison</option>
+                        {published
+                          .filter((o) => o.id !== it.id && o.made_with !== it.made_with)
+                          .map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.made_with === "studio" ? "Studio" : "Claude seul"} · {itemName(o)}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  </div>
+                ) : null}
                 <EditDetails item={it} onSaved={load} onError={setError} />
               </div>
             </article>
@@ -211,7 +286,7 @@ function AddOwnVideo({ onDone }: { onDone: () => void }) {
       <p className="mt-1 text-xs text-muted">MP4 ou WebM, 25 Mo maximum (idéalement 5 à 20 s, en boucle). Publiée directement.</p>
       <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
         <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Titre (optionnel)" maxLength={80} className="h-10 rounded-lg border border-line bg-background px-3 text-sm" />
-        <input value={postUrl} onChange={(e) => setPostUrl(e.target.value)} placeholder="Lien X (optionnel)" className="h-10 rounded-lg border border-line bg-background px-3 text-sm" />
+        <input value={postUrl} onChange={(e) => setPostUrl(e.target.value)} placeholder="Lien du post (X, Instagram, LinkedIn…, optionnel)" className="h-10 rounded-lg border border-line bg-background px-3 text-sm" />
         <input ref={input} type="file" accept="video/mp4,video/webm" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-xs text-muted file:mr-2 file:h-10 file:cursor-pointer file:rounded-lg file:border-0 file:bg-elevated file:px-3 file:text-ink" />
       </div>
       <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={8000} rows={3} placeholder="Prompt utilisé (optionnel, affiché sur le site avec un bouton Copier)" className="mt-3 w-full rounded-lg border border-line bg-background p-3 font-mono text-xs" />

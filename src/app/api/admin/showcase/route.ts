@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { requireAdminPrincipal } from "@/lib/admin/users-store";
 import { deleteObject, presignGet, presignPut, publicVideoUrl, r2Config } from "@/lib/showcase/r2";
 import { showcaseDb } from "@/lib/showcase/store";
-import { cleanPromptText, parsePostUrl, pendingKey, SHOWCASE_MAX_BYTES, SHOWCASE_TYPES, type ShowcaseType } from "@/lib/showcase/model";
+import { cleanPromptText, parsePostUrl, pendingKey, POST_URL_ERROR, SHOWCASE_MAX_BYTES, SHOWCASE_TYPES, type ShowcaseType } from "@/lib/showcase/model";
 
 export const dynamic = "force-dynamic";
 
@@ -55,12 +55,13 @@ export async function POST(req: Request) {
   if (!(type in SHOWCASE_TYPES)) return NextResponse.json({ ok: false, error: "MP4 ou WebM uniquement." }, { status: 400 });
   if (!(size > 0 && size <= SHOWCASE_MAX_BYTES)) return NextResponse.json({ ok: false, error: "25 Mo maximum." }, { status: 400 });
   const post = b.post_url ? parsePostUrl(b.post_url) : null;
-  if (b.post_url && !post) return NextResponse.json({ ok: false, error: "Lien X invalide." }, { status: 400 });
+  if (b.post_url && !post) return NextResponse.json({ ok: false, error: POST_URL_ERROR }, { status: 400 });
+  const madeWith = b.made_with === "claude" ? "claude" : "studio";
   const title = typeof b.title === "string" && b.title.trim() ? b.title.trim().slice(0, 80) : null;
   const promptText = cleanPromptText(b.prompt_text);
   const id = randomUUID();
   const key = pendingKey(id, type);
-  const { error } = await db.from("showcase_items").insert({
+  const row: Record<string, unknown> = {
     id,
     source: "motiongraphic",
     status: "uploading",
@@ -70,8 +71,16 @@ export async function POST(req: Request) {
     video_key: key,
     video_bytes: size,
     rights_confirmed: true,
+    made_with: madeWith,
+    post_platform: post?.platform ?? null,
     ...(promptText ? { prompt_text: promptText } : {}),
-  });
+  };
+  let { error } = await db.from("showcase_items").insert(row);
+  if (error && /made_with|post_platform/.test(String(error.message))) {
+    delete row.made_with;
+    delete row.post_platform;
+    ({ error } = await db.from("showcase_items").insert(row));
+  }
   if (error) return NextResponse.json({ ok: false, error: `Supabase : ${error.message}` }, { status: 503 });
   return NextResponse.json({ ok: true, id, upload_url: await presignPut(r2, key, type), content_type: type });
 }
