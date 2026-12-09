@@ -49,6 +49,9 @@ export async function POST(req: Request) {
     status: "uploading",
     post_url: v.value.post_url,
     author_handle: v.value.handle,
+    // Envoi depuis le site public : fait avec Claude seul (le badge Studio est réservé aux exports du Studio).
+    made_with: "claude",
+    post_platform: v.value.platform,
     prompt_location: v.value.prompt_location,
     video_key: key,
     video_bytes: v.value.size,
@@ -57,6 +60,12 @@ export async function POST(req: Request) {
     ...(v.value.prompt_text ? { prompt_text: v.value.prompt_text } : {}),
   };
   let { error } = await db.from("showcase_items").insert(row);
+  // Migration 0019 absente : sans réseau ni type (seuls les liens X passent alors l'ancienne contrainte).
+  if (error && /made_with|post_platform/.test(String(error.message))) {
+    delete row.made_with;
+    delete row.post_platform;
+    ({ error } = await db.from("showcase_items").insert(row));
+  }
   // Migration 0017 absente : on enregistre sans le texte du prompt.
   if (error && row.prompt_text && /prompt_text/.test(String(error.message))) {
     delete row.prompt_text;

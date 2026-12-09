@@ -73,4 +73,10 @@ export async function putText(c: R2Config, key: string, body: string, type = "ap
   return res.ok;
 }
 
+/** Envoi direct d'un fichier depuis le serveur (exports du Studio publiés dans la galerie). */
+export async function putBytes(c: R2Config, key: string, body: ArrayBuffer, type: string): Promise<boolean> {
+  const res = await c.client.fetch(objectUrl(c, key), { method: "PUT", headers: { "content-type": type }, body });
+  return res.ok;
+}
+
 export const publicVideoUrl = (c: R2Config, key: string) => `${c.publicUrl}/${key}`;

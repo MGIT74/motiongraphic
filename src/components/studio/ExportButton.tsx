@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Download, Film, Loader2, RotateCcw } from "lucide-react";
+import { ChevronDown, Download, Film, Loader2, RotateCcw, Sparkles } from "lucide-react";
+import PublishToGalleryDialog from "./PublishToGalleryDialog";
 import { friendlyError } from "@/lib/studio/errors";
 import { exportLimitMessage, exportTooLong, normalizeExportOptions, type ExportOptions } from "@/lib/render/limits";
 import { useToasts } from "./Toasts";
@@ -9,7 +10,7 @@ import { useToasts } from "./Toasts";
 type ExportState =
   | { kind: "idle" }
   | { kind: "running"; renderId: string; progress: number; queue?: { position: number; waitSeconds: number } }
-  | { kind: "done"; url: string }
+  | { kind: "done"; url: string; renderId: string }
   | { kind: "error"; message: string };
 
 const OPTIONS_KEY = "mgsi:export:options";
@@ -95,6 +96,7 @@ export default function ExportButton({
   compact?: boolean;
 }) {
   const [state, setState] = useState<ExportState>({ kind: "idle" });
+  const [publishing, setPublishing] = useState(false);
   const [options, setOptionsState] = useState<ExportOptions>(() => normalizeExportOptions({}));
   useEffect(() => {
     // Préférence enregistrée dans ce navigateur (lue après le montage : pas d'écart SSR).
@@ -164,7 +166,7 @@ export default function ExportButton({
       if (s.status === "done" && s.url) {
         if (timer.current) clearInterval(timer.current);
         const url = s.url;
-        setState({ kind: "done", url });
+        setState({ kind: "done", url, renderId });
         toasts.success("Votre vidéo est prête", "Le MP4 est disponible pendant 7 jours.", {
           label: "Télécharger",
           run: () => {
@@ -213,6 +215,16 @@ export default function ExportButton({
         <a href={state.url} className={`${base} border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20`} download>
           <Download className="h-3.5 w-3.5" aria-hidden="true" /> {compact ? "MP4" : "Télécharger le MP4"}
         </a>
+        <button
+          type="button"
+          onClick={() => setPublishing(true)}
+          className={`${base} border-accent/40 text-accent hover:bg-accent/10`}
+          aria-label="Publier dans la galerie"
+          title="Publier dans la galerie de motiongraphic.si (badge Studio + Claude)"
+        >
+          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" /> {compact ? null : "Publier"}
+        </button>
+        {publishing ? <PublishToGalleryDialog renderId={state.renderId} onClose={() => setPublishing(false)} /> : null}
         <button type="button" onClick={() => setState({ kind: "idle" })} className={`${base} border-line text-muted hover:text-ink`} aria-label="Nouvel export">
           <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
