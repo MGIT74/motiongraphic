@@ -37,6 +37,9 @@ const QUALITY = {
   preset: process.env.RENDER_PRESET || "medium",
   tune: process.env.RENDER_TUNE || "",
   params: process.env.RENDER_X264_PARAMS ?? "aq-mode=3",
+  pixFmt: process.env.RENDER_PIX_FMT || "yuv420p",
+  /** Sur-échantillonnage : capture à N fois la résolution, réduite ensuite (lanczos). */
+  supersample: Number(process.env.RENDER_SUPERSAMPLE || 1),
 };
 
 /** Vérifie la forme de la tâche (refuse toute entrée inattendue). */
@@ -128,7 +131,7 @@ async function renderFrames(task, from, to, ffmpeg, timing) {
   try {
     const context = await browser.newContext({
       viewport: { width: task.viewport.width, height: task.viewport.height },
-      deviceScaleFactor: task.viewport.deviceScaleFactor,
+      deviceScaleFactor: task.viewport.deviceScaleFactor * QUALITY.supersample,
     });
     const page = await context.newPage();
     const response = await page.goto(task.renderUrl, { waitUntil: "networkidle", timeout: 60_000 });
@@ -142,7 +145,9 @@ async function renderFrames(task, from, to, ffmpeg, timing) {
     const box = await page.locator("[data-render-stage]").boundingBox();
     if (!box) throw new Error("Scène de rendu introuvable.");
     const cdp = await context.newCDPSession(page);
-    const clip = { x: box.x, y: box.y, width: box.width, height: box.height, scale: 1 };
+    // scale = facteur d'échelle de l'appareil : sans lui, Chrome capture en pixels CSS
+    // (1000 px de large) puis la vidéo est agrandie, donc floue.
+    const clip = { x: box.x, y: box.y, width: box.width, height: box.height, scale: task.viewport.deviceScaleFactor * QUALITY.supersample };
     const fps = task.fps || 30;
     timing.startMs = Date.now() - timing.t0;
     let lastReport = Date.now();
@@ -189,7 +194,7 @@ const videoArgs = (task) => [
 const scale = (task) => `[0:v]scale=${task.output.width}:${task.output.height}:flags=lanczos,setsar=1[v]`;
 const x264 = [
   "-c:v", "libx264", "-preset", QUALITY.preset, ...(QUALITY.tune ? ["-tune", QUALITY.tune] : []),
-  ...(QUALITY.params ? ["-x264-params", QUALITY.params] : []), "-crf", QUALITY.crf, "-pix_fmt", "yuv420p",
+  ...(QUALITY.params ? ["-x264-params", QUALITY.params] : []), "-crf", QUALITY.crf, "-pix_fmt", QUALITY.pixFmt,
 ];
 
 /** Vidéo complète (audio compris) sur cette machine. */
