@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import AdminSiteSettings from "@/components/admin/AdminSiteSettings";
@@ -15,13 +14,12 @@ export default async function SiteSettingsPage() {
   const profile = profileData as { role?: string; status?: string } | null;
   if (profile?.role !== "admin" || profile?.status === "suspended") redirect("/studio");
   return (
-    <main className="mx-auto min-h-screen max-w-6xl px-5 pb-20 pt-32 text-ink">
-      <Link href="/admin" className="text-sm text-muted hover:text-ink">← Administration</Link>
-      <h1 className="mt-8 text-3xl font-bold">Paramètres du site</h1>
+    <div className="text-ink">
+      <h1 className="text-2xl font-bold sm:text-3xl">Paramètres du site</h1>
       <p className="mt-2 max-w-3xl text-sm text-muted">
         Réglages de la vitrine publique motiongraphic.si (le Studio n&apos;est pas concerné).
       </p>
       <AdminSiteSettings />
-    </main>
+    </div>
   );
 }

@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { CircleAlert } from "lucide-react";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import TemplateLab from "@/components/admin/TemplateLab";
+import AdminDashboardPage from "@/components/admin/AdminDashboardPage";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Template Lab — Administration",
@@ -12,29 +14,10 @@ export const metadata: Metadata = {
 /**
  * Template Lab accessible en MODE DÉMONSTRATION (store mémoire) :
  * création/édition/preview/publication de templates interactifs, sans
- * Supabase. En mode Supabase, le lab vit dans /admin (onglet dédié, RLS).
+ * Supabase. En mode Supabase : Template Lab de l'administration (stocké en base, RLS).
  */
 export default function AdminLabPage() {
-  if (isSupabaseConfigured()) {
-    return (
-      <div className="mx-auto w-full max-w-3xl px-5 pb-16 pt-36 sm:px-8">
-        <div className="rounded-3xl border border-line bg-surface/60 p-8 text-center">
-          <CircleAlert className="mx-auto h-6 w-6 text-accent" aria-hidden="true" />
-          <h1 className="mt-4 text-xl font-bold">Supabase actif</h1>
-          <p className="mt-2 text-sm text-muted">
-            Utilisez le Template Lab intégré à l&apos;administration (onglet
-            « Template Lab ») : les templates y sont stockés en base avec RLS.
-          </p>
-          <Link
-            href="/admin"
-            className="mt-6 inline-flex h-10 items-center rounded-full bg-accent px-5 text-sm font-semibold text-white transition-colors hover:bg-accent/85"
-          >
-            Aller à l&apos;administration
-          </Link>
-        </div>
-      </div>
-    );
-  }
+  if (isSupabaseConfigured()) return <AdminDashboardPage tab="lab" />;
 
   return (
     <div className="mx-auto w-full max-w-5xl px-5 pb-16 pt-32 sm:px-8">

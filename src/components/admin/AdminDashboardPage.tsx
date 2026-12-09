@@ -1,16 +1,9 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 import { Lock } from "lucide-react";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
-import AdminDashboard from "@/components/admin/AdminDashboard";
+import AdminDashboard, { type AdminTab } from "@/components/admin/AdminDashboard";
 
-export const dynamic = "force-dynamic";
-
-export const metadata: Metadata = {
-  title: "Administration",
-  robots: { index: false, follow: false },
-};
 
 /**
  * Garde d’autorisation côté serveur (page dynamique) :
@@ -19,7 +12,7 @@ export const metadata: Metadata = {
  * 2. rôle admin vérifié dans `profiles` — les politiques RLS de la base
  *    appliquent exactement les mêmes règles (source de vérité : la base).
  */
-export default async function AdminPage() {
+export default async function AdminDashboardPage({ tab }: { tab: AdminTab }) {
   if (!isSupabaseConfigured()) {
     return (
       <div className="mx-auto w-full max-w-3xl px-5 pb-16 pt-36 sm:px-8">
@@ -70,7 +63,7 @@ export default async function AdminPage() {
 
   if (error || profile?.role !== "admin") return <AccessDenied signedIn />;
 
-  return <AdminDashboard isAdmin={true} />;
+  return <AdminDashboard isAdmin={true} tab={tab} />;
 
 }
 
