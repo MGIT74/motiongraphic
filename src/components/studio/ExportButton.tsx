@@ -8,7 +8,7 @@ import { useToasts } from "./Toasts";
 
 type ExportState =
   | { kind: "idle" }
-  | { kind: "running"; renderId: string; progress: number }
+  | { kind: "running"; renderId: string; progress: number; queue?: { position: number; waitSeconds: number } }
   | { kind: "done"; url: string }
   | { kind: "error"; message: string };
 
@@ -152,7 +152,14 @@ export default function ExportButton({
     setState({ kind: "running", renderId, progress: 0 });
     timer.current = setInterval(async () => {
       const r = await fetch(`/api/studio/render/${renderId}`).catch(() => null);
-      const s = (await r?.json().catch(() => null)) as { status?: string; progress?: number; url?: string | null; error?: string | null } | null;
+      const s = (await r?.json().catch(() => null)) as {
+        status?: string;
+        progress?: number;
+        url?: string | null;
+        error?: string | null;
+        queue_position?: number | null;
+        wait_seconds?: number | null;
+      } | null;
       if (!s) return;
       if (s.status === "done" && s.url) {
         if (timer.current) clearInterval(timer.current);
@@ -168,7 +175,8 @@ export default function ExportButton({
         if (timer.current) clearInterval(timer.current);
         fail(s.error ?? "Erreur de rendu.");
       } else {
-        setState({ kind: "running", renderId, progress: s.progress ?? 0 });
+        const queue = s.queue_position ? { position: s.queue_position, waitSeconds: s.wait_seconds ?? 0 } : undefined;
+        setState({ kind: "running", renderId, progress: s.progress ?? 0, queue });
       }
     }, 1500);
   };
@@ -176,6 +184,21 @@ export default function ExportButton({
   const base =
     "inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors";
 
+  if (state.kind === "running" && state.queue) {
+    // File d'attente : l'export partira dès que des machines de rendu seront libres.
+    const minutes = Math.max(1, Math.round(state.queue.waitSeconds / 60));
+    const wait = state.queue.waitSeconds < 60 ? "moins d'1 min" : `environ ${minutes} min`;
+    return (
+      <span
+        className={`${base} cursor-default border-amber-400/40 text-amber-200`}
+        aria-live="polite"
+        title={`En file d'attente (position ${state.queue.position}) : l'export démarre dans ${wait}. Vous pouvez continuer à travailler.`}
+      >
+        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+        {compact ? `#${state.queue.position}` : `En file · démarre dans ${wait}`}
+      </span>
+    );
+  }
   if (state.kind === "running") {
     return (
       <span className={`${base} cursor-default border-accent/40 text-accent`} aria-live="polite">

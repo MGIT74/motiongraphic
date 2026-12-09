@@ -22,5 +22,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     url: job.url ?? null,
     size_bytes: job.sizeBytes ?? null,
     error: job.error ?? null,
+    // File d'attente : position (1 = le prochain) et attente estimée avant le lancement.
+    queue_position: job.queuePosition ?? null,
+    wait_seconds: job.waitSeconds ?? null,
   });
 }
