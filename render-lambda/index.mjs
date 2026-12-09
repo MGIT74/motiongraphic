@@ -64,7 +64,8 @@ export async function handler(event) {
 
     browser = await playwright.launch({
       executablePath: process.env.CHROMIUM_PATH || (await chromium.executablePath()),
-      args: process.env.CHROMIUM_PATH ? ["--no-sandbox"] : chromium.args,
+      // CHROMIUM_ARGS=lambda : réglages exacts d'AWS Lambda avec un Chrome local (tests).
+      args: process.env.CHROMIUM_PATH && process.env.CHROMIUM_ARGS !== "lambda" ? ["--no-sandbox"] : chromium.args,
       headless: true,
     });
     const context = await browser.newContext({
@@ -109,11 +110,26 @@ export async function handler(event) {
       if (!ffmpeg.stdin.write(buf)) await new Promise((resolve) => ffmpeg.stdin.once("drain", resolve));
     };
 
-    const stage = page.locator("[data-render-stage]");
+    // Capture rapide : appel direct à Chrome (CDP), zone fixe, encodage optimisé pour la vitesse.
+    const box = await page.locator("[data-render-stage]").boundingBox();
+    if (!box) throw new Error("Scène de rendu introuvable.");
+    const cdp = await context.newCDPSession(page);
+    const clip = { x: box.x, y: box.y, width: box.width, height: box.height, scale: 1 };
+    const capture = async () => {
+      const { data } = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 90, clip, optimizeForSpeed: true });
+      return Buffer.from(data, "base64");
+    };
     let lastReport = Date.now();
+    // Mesure : temps passé à calculer l'image (seek) et à la capturer (journaux CloudWatch).
+    const timing = { seekMs: 0, shotMs: 0, startMs: Date.now() - started };
     for (let i = 0; i < task.frames; i += 1) {
+      const a = Date.now();
       await page.evaluate((t) => window.__mgsiRender.seek(t), i / fps);
-      await write(await stage.screenshot({ type: "jpeg", quality: 92 }));
+      const b = Date.now();
+      const shot = await capture();
+      timing.seekMs += b - a;
+      timing.shotMs += Date.now() - b;
+      await write(shot);
       if (Date.now() - lastReport > PROGRESS_EVERY_MS) {
         lastReport = Date.now();
         void report(task, { status: "running", framesDone: i + 1, frames: task.frames });
@@ -124,14 +140,30 @@ export async function handler(event) {
     await context.close();
 
     const size = (await stat(out)).size;
-    const upload = await fetch(task.upload.url, {
-      method: task.upload.method || "PUT",
-      headers: { "content-type": "video/mp4", ...(task.upload.headers || {}) },
+    // Lien de dépôt neuf demandé au Studio : celui de la tâche peut avoir expiré pendant le rendu
+    // (Supabase auto-hébergé : 60 s par défaut).
+    let target = task.upload;
+    try {
+      const res = await fetch(task.progressUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ status: "uploading", framesDone: task.frames, frames: task.frames }),
+      });
+      const fresh = (await res.json().catch(() => null))?.upload;
+      if (fresh && typeof fresh.url === "string" && /^https?:\/\//.test(fresh.url)) target = fresh;
+    } catch {
+      // Studio injoignable : on tente le lien initial.
+    }
+    const upload = await fetch(target.url, {
+      method: target.method || "PUT",
+      headers: { "content-type": "video/mp4", ...(target.headers || {}) },
       body: await readFile(out),
     });
     if (!upload.ok) throw new Error(`Dépôt du MP4 refusé (${upload.status}) : ${(await upload.text()).slice(0, 200)}`);
 
-    await report(task, { status: "done", framesDone: task.frames, frames: task.frames, sizeBytes: size, seconds: Math.round((Date.now() - started) / 1000) });
+    const seconds = Math.round((Date.now() - started) / 1000);
+    console.log(JSON.stringify({ jobId: task.jobId, frames: task.frames, seconds, ...timing, perFrameMs: Math.round((timing.seekMs + timing.shotMs) / task.frames) }));
+    await report(task, { status: "done", framesDone: task.frames, frames: task.frames, sizeBytes: size, seconds, timing });
     return { ok: true, jobId: task.jobId, sizeBytes: size };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
