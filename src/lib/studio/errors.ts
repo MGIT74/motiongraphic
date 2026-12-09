@@ -15,6 +15,12 @@ export interface FriendlyError {
 
 const RULES: { test: RegExp; title: string; hint: string; retryable?: boolean; contexts?: ErrorContext[] }[] = [
   {
+    test: /export est limité à 2 minutes/i,
+    title: "Vidéo trop longue (2 min max)",
+    hint: "L'export MP4 est limité à 2 minutes pour l'instant. Raccourcissez ou supprimez des scènes, puis relancez l'export.",
+    contexts: ["export"],
+  },
+  {
     test: /failed to fetch|networkerror|network request failed|load failed|fetch failed|err_internet|econnreset|socket hang up/i,
     title: "Connexion perdue",
     hint: "Vérifiez votre connexion internet, puis réessayez. Vos modifications restent enregistrées sur ce navigateur.",

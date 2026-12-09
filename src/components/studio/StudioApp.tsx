@@ -880,6 +880,7 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
           <ExportButton
             projectId={project.id}
             compact={compact}
+            duration={duration}
             beforeExport={async () => {
               await saveNow(projectRef.current);
               return remoteVersionRef.current !== undefined;

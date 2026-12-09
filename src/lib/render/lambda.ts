@@ -18,8 +18,17 @@ import { AwsClient } from "aws4fetch";
 /** Tâche envoyée à la fonction (contrat v1, lu par render-lambda/index.mjs). */
 export interface RenderTask {
   v: 1;
+  /** full : toute la vidéo ; chunk : une plage d'images (segment muet) ; merge : assemblage + audio. */
+  mode?: "full" | "chunk" | "merge";
   jobId: string;
-  renderUrl: string;
+  /** Page de rendu (absente en mode merge). */
+  renderUrl?: string;
+  /** Mode chunk : plage [start, end) et numéro du morceau. */
+  range?: { start: number; end: number };
+  chunk?: number;
+  chunks?: number;
+  /** Mode merge : liens de téléchargement des morceaux, dans l'ordre. */
+  parts?: string[];
   progressUrl: string;
   frames: number;
   fps: number;

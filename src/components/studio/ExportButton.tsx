@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, Film, Loader2, RotateCcw } from "lucide-react";
 import { friendlyError } from "@/lib/studio/errors";
+import { exportLimitMessage, exportTooLong } from "@/lib/render/limits";
 import { useToasts } from "./Toasts";
 
 type ExportState =
@@ -18,9 +19,12 @@ type ExportState =
 export default function ExportButton({
   projectId,
   beforeExport,
+  duration,
   compact = false,
 }: {
   projectId: string;
+  /** Durée du projet (s) : l'export est refusé au-delà de 2 minutes. */
+  duration?: number;
   /** Sauvegarde cloud préalable (le rendu lit la version enregistrée). */
   beforeExport: () => Promise<boolean>;
   compact?: boolean;
@@ -37,7 +41,12 @@ export default function ExportButton({
     if (timer.current) clearInterval(timer.current);
   }, []);
 
+  const tooLong = duration !== undefined && exportTooLong(duration);
   const start = async () => {
+    if (duration !== undefined && exportTooLong(duration)) {
+      fail(exportLimitMessage(duration));
+      return;
+    }
     setState({ kind: "running", renderId: "", progress: 0 });
     if (!(await beforeExport())) {
       fail("Connectez-vous : l'export nécessite la sauvegarde cloud.");
@@ -114,7 +123,13 @@ export default function ExportButton({
           {friendlyError(state.message, "export").title}
         </span>
       ) : null}
-      <button type="button" onClick={() => void start()} className={`${base} border-line text-ink hover:border-accent/50`} aria-label="Exporter MP4">
+      <button
+        type="button"
+        onClick={() => void start()}
+        className={`${base} border-line ${tooLong ? "text-muted" : "text-ink hover:border-accent/50"}`}
+        aria-label="Exporter MP4"
+        title={tooLong ? "Export limité à 2 minutes pour l'instant" : undefined}
+      >
         <Film className="h-3.5 w-3.5" aria-hidden="true" /> {compact ? <span className="sr-only">Exporter MP4</span> : "Exporter MP4"}
       </button>
     </span>

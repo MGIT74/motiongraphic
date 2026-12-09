@@ -8,10 +8,16 @@
  * 4. dépose le MP4 à l'URL de dépôt signée ;
  * 5. signale la progression et le résultat au Studio (URL de progression signée).
  *
+ * Trois modes (champ « mode ») :
+ * - full  (défaut) : toute la vidéo sur cette machine, audio compris ;
+ * - chunk : une plage d'images [start, end) encodée en segment vidéo muet ; plusieurs
+ *           machines rendent les morceaux en parallèle ;
+ * - merge : recolle les segments sans réencodage (concat), ajoute musique et sons.
+ *
  * Contrat d'entrée (v1) : voir src/lib/render/lambda.ts (RenderTask).
  */
 import { spawn } from "node:child_process";
-import { readFile, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import chromium from "@sparticuz/chromium";
@@ -25,9 +31,26 @@ function parseTask(event) {
   const task = typeof event === "string" ? JSON.parse(event) : event?.body ? JSON.parse(event.body) : event;
   const httpsUrl = (u) => typeof u === "string" && /^https?:\/\//.test(u);
   if (!task || task.v !== 1) throw new Error("Tâche de rendu invalide (version).");
+  task.mode ??= "full";
+  if (!["full", "chunk", "merge"].includes(task.mode)) throw new Error("Mode de rendu invalide.");
   if (typeof task.jobId !== "string" || !/^[\w-]{8,64}$/.test(task.jobId)) throw new Error("jobId invalide.");
-  if (!httpsUrl(task.renderUrl) || !httpsUrl(task.progressUrl) || !httpsUrl(task.upload?.url)) throw new Error("URL invalide.");
+  if (!httpsUrl(task.progressUrl) || !httpsUrl(task.upload?.url)) throw new Error("URL invalide.");
+  if (task.mode !== "merge" && !httpsUrl(task.renderUrl)) throw new Error("URL invalide.");
   if (!Number.isInteger(task.frames) || task.frames < 1 || task.frames > 30 * 60 * 10) throw new Error("Nombre d'images invalide.");
+  if (task.mode === "chunk") {
+    const r = task.range;
+    if (!r || !Number.isInteger(r.start) || !Number.isInteger(r.end) || r.start < 0 || r.end <= r.start || r.end > task.frames) {
+      throw new Error("Plage d'images invalide.");
+    }
+    if (!Number.isInteger(task.chunk) || !Number.isInteger(task.chunks) || task.chunk < 0 || task.chunk >= task.chunks || task.chunks > 50) {
+      throw new Error("Morceau invalide.");
+    }
+  }
+  if (task.mode === "merge") {
+    if (!Array.isArray(task.parts) || !task.parts.length || task.parts.length > 50 || !task.parts.every(httpsUrl)) {
+      throw new Error("Morceaux invalides.");
+    }
+  }
   const okArgs = (a) => Array.isArray(a) && a.every((x) => typeof x === "string");
   if (!okArgs(task.audio?.inputs) || !okArgs(task.audio?.map) || !okArgs(task.audio?.codec) || typeof task.audio?.filter !== "string") {
     throw new Error("Audio invalide.");
@@ -47,27 +70,49 @@ function parseTask(event) {
 }
 
 async function report(task, body) {
+  const extra = task.mode === "chunk" ? { chunk: task.chunk, chunks: task.chunks } : task.mode === "merge" ? { merge: true } : {};
   try {
-    await fetch(task.progressUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const res = await fetch(task.progressUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...body, ...extra }),
+    });
+    return await res.json().catch(() => null);
   } catch {
     // Le Studio relira l'état final ; une progression perdue n'est pas bloquante.
+    return null;
   }
 }
 
-export async function handler(event) {
-  const task = parseTask(event);
-  const out = path.join(tmpdir(), `${task.jobId}.mp4`);
-  let browser = null;
-  const started = Date.now();
-  try {
-    await report(task, { status: "running", framesDone: 0, frames: task.frames });
+/** Lance ffmpeg ; renvoie l'écriture vers son entrée et la fin du processus. */
+function runFfmpeg(args, withStdin) {
+  const ffmpeg = spawn(process.env.FFMPEG_PATH || ffmpegStatic, ["-y", "-loglevel", "error", ...args], {
+    stdio: [withStdin ? "pipe" : "ignore", "ignore", "pipe"],
+  });
+  let stderr = "";
+  ffmpeg.stderr.on("data", (d) => (stderr += String(d)));
+  const done = new Promise((resolve, reject) => {
+    ffmpeg.on("error", reject);
+    ffmpeg.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg (${code}) : ${stderr.slice(-300)}`))));
+  });
+  let pipeError = null;
+  ffmpeg.stdin?.on("error", (e) => (pipeError = e));
+  const write = async (buf) => {
+    if (pipeError) throw pipeError;
+    if (!ffmpeg.stdin.write(buf)) await new Promise((resolve) => ffmpeg.stdin.once("drain", resolve));
+  };
+  return { write, end: () => ffmpeg.stdin?.end(), done };
+}
 
-    browser = await playwright.launch({
-      executablePath: process.env.CHROMIUM_PATH || (await chromium.executablePath()),
-      // CHROMIUM_ARGS=lambda : réglages exacts d'AWS Lambda avec un Chrome local (tests).
-      args: process.env.CHROMIUM_PATH && process.env.CHROMIUM_ARGS !== "lambda" ? ["--no-sandbox"] : chromium.args,
-      headless: true,
-    });
+/** Ouvre la page de rendu et envoie les images [from, to) à ffmpeg. */
+async function renderFrames(task, from, to, ffmpeg, timing) {
+  const browser = await playwright.launch({
+    executablePath: process.env.CHROMIUM_PATH || (await chromium.executablePath()),
+    // CHROMIUM_ARGS=lambda : réglages exacts d'AWS Lambda avec un Chrome local (tests).
+    args: process.env.CHROMIUM_PATH && process.env.CHROMIUM_ARGS !== "lambda" ? ["--no-sandbox"] : chromium.args,
+    headless: true,
+  });
+  try {
     const context = await browser.newContext({
       viewport: { width: task.viewport.width, height: task.viewport.height },
       deviceScaleFactor: task.viewport.deviceScaleFactor,
@@ -80,97 +125,148 @@ export async function handler(event) {
     if (incompatible.length) {
       throw new Error(`Export impossible : templates non compatibles MP4 (contrat renderAt(time)) : ${incompatible.join(", ")}.`);
     }
-
-    const fps = task.fps || 30;
-    const ffmpeg = spawn(
-      process.env.FFMPEG_PATH || ffmpegStatic,
-      [
-        "-y", "-loglevel", "error",
-        "-f", "image2pipe", "-framerate", String(fps), "-c:v", "mjpeg", "-i", "-",
-        ...task.audio.inputs,
-        "-filter_complex", `[0:v]scale=${task.output.width}:${task.output.height}:flags=lanczos,setsar=1[v]${task.audio.filter}`,
-        "-map", "[v]", ...task.audio.map,
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-        ...task.audio.codec,
-        "-t", String(task.frames / fps),
-        "-movflags", "+faststart", out,
-      ],
-      { stdio: ["pipe", "ignore", "pipe"] }
-    );
-    let stderr = "";
-    ffmpeg.stderr.on("data", (d) => (stderr += String(d)));
-    const done = new Promise((resolve, reject) => {
-      ffmpeg.on("error", reject);
-      ffmpeg.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg (${code}) : ${stderr.slice(-300)}`))));
-    });
-    let pipeError = null;
-    ffmpeg.stdin.on("error", (e) => (pipeError = e));
-    const write = async (buf) => {
-      if (pipeError) throw pipeError;
-      if (!ffmpeg.stdin.write(buf)) await new Promise((resolve) => ffmpeg.stdin.once("drain", resolve));
-    };
-
     // Capture rapide : appel direct à Chrome (CDP), zone fixe, encodage optimisé pour la vitesse.
     const box = await page.locator("[data-render-stage]").boundingBox();
     if (!box) throw new Error("Scène de rendu introuvable.");
     const cdp = await context.newCDPSession(page);
     const clip = { x: box.x, y: box.y, width: box.width, height: box.height, scale: 1 };
-    const capture = async () => {
-      const { data } = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 90, clip, optimizeForSpeed: true });
-      return Buffer.from(data, "base64");
-    };
+    const fps = task.fps || 30;
+    timing.startMs = Date.now() - timing.t0;
     let lastReport = Date.now();
-    // Mesure : temps passé à calculer l'image (seek) et à la capturer (journaux CloudWatch).
-    const timing = { seekMs: 0, shotMs: 0, startMs: Date.now() - started };
-    for (let i = 0; i < task.frames; i += 1) {
+    for (let i = from; i < to; i += 1) {
       const a = Date.now();
       await page.evaluate((t) => window.__mgsiRender.seek(t), i / fps);
       const b = Date.now();
-      const shot = await capture();
+      const { data } = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 90, clip, optimizeForSpeed: true });
       timing.seekMs += b - a;
       timing.shotMs += Date.now() - b;
-      await write(shot);
+      await ffmpeg.write(Buffer.from(data, "base64"));
       if (Date.now() - lastReport > PROGRESS_EVERY_MS) {
         lastReport = Date.now();
-        void report(task, { status: "running", framesDone: i + 1, frames: task.frames });
+        void report(task, { status: "running", framesDone: i + 1 - from, frames: task.frames });
       }
     }
-    ffmpeg.stdin.end();
-    await done;
     await context.close();
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+}
 
+/** Dépose un fichier ; demande d'abord un lien neuf au Studio (les liens signés expirent vite). */
+async function uploadFile(task, file, contentType, framesDone) {
+  let target = task.upload;
+  const res = await report(task, { status: "uploading", framesDone, frames: task.frames });
+  if (res && res.ok === false) throw new Error("Rendu annulé par le Studio.");
+  const fresh = res?.upload;
+  if (fresh && typeof fresh.url === "string" && /^https?:\/\//.test(fresh.url)) target = fresh;
+  const upload = await fetch(target.url, {
+    method: target.method || "PUT",
+    headers: { "content-type": contentType, ...(target.headers || {}) },
+    body: await readFile(file),
+  });
+  if (!upload.ok) throw new Error(`Dépôt refusé (${upload.status}) : ${(await upload.text()).slice(0, 200)}`);
+}
+
+const videoArgs = (task) => [
+  "-f", "image2pipe", "-framerate", String(task.fps || 30), "-c:v", "mjpeg", "-i", "-",
+];
+const scale = (task) => `[0:v]scale=${task.output.width}:${task.output.height}:flags=lanczos,setsar=1[v]`;
+const x264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"];
+
+/** Vidéo complète (audio compris) sur cette machine. */
+async function runFull(task, out, timing) {
+  const fps = task.fps || 30;
+  const ffmpeg = runFfmpeg(
+    [
+      ...videoArgs(task), ...task.audio.inputs,
+      "-filter_complex", `${scale(task)}${task.audio.filter}`,
+      "-map", "[v]", ...task.audio.map, ...x264, ...task.audio.codec,
+      "-t", String(task.frames / fps), "-movflags", "+faststart", out,
+    ],
+    true
+  );
+  await renderFrames(task, 0, task.frames, ffmpeg, timing).catch((e) => {
+    ffmpeg.end();
+    throw e;
+  });
+  ffmpeg.end();
+  await ffmpeg.done;
+  await uploadFile(task, out, "video/mp4", task.frames);
+  return task.frames;
+}
+
+/** Un morceau : images [start, end), segment vidéo muet (recollé ensuite sans réencodage). */
+async function runChunk(task, out, timing) {
+  const { start, end } = task.range;
+  const ffmpeg = runFfmpeg(
+    [...videoArgs(task), "-filter_complex", scale(task), "-map", "[v]", ...x264, "-frames:v", String(end - start), "-an", out],
+    true
+  );
+  await renderFrames(task, start, end, ffmpeg, timing).catch((e) => {
+    ffmpeg.end();
+    throw e;
+  });
+  ffmpeg.end();
+  await ffmpeg.done;
+  await uploadFile(task, out, "video/mp4", end - start);
+  return end - start;
+}
+
+/** Assemblage : télécharge les morceaux, les recolle (copie), ajoute musique et sons. */
+async function runMerge(task, out, dir) {
+  const files = [];
+  await Promise.all(
+    task.parts.map(async (url, i) => {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`Morceau ${i + 1} introuvable (${res.status}).`);
+      const file = path.join(dir, `part-${String(i).padStart(3, "0")}.mp4`);
+      await writeFile(file, Buffer.from(await res.arrayBuffer()));
+      files[i] = file;
+    })
+  );
+  const list = path.join(dir, "list.txt");
+  await writeFile(list, files.map((f) => `file '${f}'`).join("\n"));
+  const fps = task.fps || 30;
+  const hasAudio = task.audio.map.length > 0;
+  const ffmpeg = runFfmpeg(
+    [
+      "-f", "concat", "-safe", "0", "-i", list,
+      ...task.audio.inputs,
+      ...(hasAudio ? ["-filter_complex", task.audio.filter.replace(/^;/, "")] : []),
+      "-map", "0:v", ...task.audio.map,
+      "-c:v", "copy", ...task.audio.codec,
+      "-t", String(task.frames / fps), "-movflags", "+faststart", out,
+    ],
+    false
+  );
+  await ffmpeg.done;
+  await uploadFile(task, out, "video/mp4", task.frames);
+  return task.frames;
+}
+
+export async function handler(event) {
+  const task = parseTask(event);
+  const label = task.mode === "chunk" ? `${task.jobId}-c${task.chunk}` : `${task.jobId}-${task.mode}`;
+  const dir = path.join(tmpdir(), label);
+  const out = path.join(dir, "out.mp4");
+  const timing = { t0: Date.now(), seekMs: 0, shotMs: 0, startMs: 0 };
+  try {
+    await mkdir(dir, { recursive: true });
+    if (task.mode !== "merge") await report(task, { status: "running", framesDone: 0, frames: task.frames });
+    const frames =
+      task.mode === "chunk" ? await runChunk(task, out, timing) : task.mode === "merge" ? await runMerge(task, out, dir) : await runFull(task, out, timing);
     const size = (await stat(out)).size;
-    // Lien de dépôt neuf demandé au Studio : celui de la tâche peut avoir expiré pendant le rendu
-    // (Supabase auto-hébergé : 60 s par défaut).
-    let target = task.upload;
-    try {
-      const res = await fetch(task.progressUrl, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ status: "uploading", framesDone: task.frames, frames: task.frames }),
-      });
-      const fresh = (await res.json().catch(() => null))?.upload;
-      if (fresh && typeof fresh.url === "string" && /^https?:\/\//.test(fresh.url)) target = fresh;
-    } catch {
-      // Studio injoignable : on tente le lien initial.
-    }
-    const upload = await fetch(target.url, {
-      method: target.method || "PUT",
-      headers: { "content-type": "video/mp4", ...(target.headers || {}) },
-      body: await readFile(out),
-    });
-    if (!upload.ok) throw new Error(`Dépôt du MP4 refusé (${upload.status}) : ${(await upload.text()).slice(0, 200)}`);
-
-    const seconds = Math.round((Date.now() - started) / 1000);
-    console.log(JSON.stringify({ jobId: task.jobId, frames: task.frames, seconds, ...timing, perFrameMs: Math.round((timing.seekMs + timing.shotMs) / task.frames) }));
-    await report(task, { status: "done", framesDone: task.frames, frames: task.frames, sizeBytes: size, seconds, timing });
-    return { ok: true, jobId: task.jobId, sizeBytes: size };
+    const seconds = Math.round((Date.now() - timing.t0) / 1000);
+    const measures = { seekMs: timing.seekMs, shotMs: timing.shotMs, startMs: timing.startMs };
+    console.log(JSON.stringify({ job: label, frames, seconds, ...measures, perFrameMs: task.mode === "merge" ? 0 : Math.round((timing.seekMs + timing.shotMs) / frames) }));
+    const status = task.mode === "chunk" ? "chunk-done" : "done";
+    await report(task, { status, framesDone: frames, frames: task.frames, sizeBytes: size, seconds, timing: measures });
+    return { ok: true, jobId: task.jobId, mode: task.mode, sizeBytes: size };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await report(task, { status: "error", error: message.slice(0, 500) });
-    return { ok: false, jobId: task.jobId, error: message };
+    return { ok: false, jobId: task.jobId, mode: task.mode, error: message };
   } finally {
-    await browser?.close().catch(() => undefined);
-    await rm(out, { force: true }).catch(() => undefined);
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
