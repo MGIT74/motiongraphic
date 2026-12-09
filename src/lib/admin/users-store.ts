@@ -98,9 +98,12 @@ async function adminServiceClient(): Promise<AdminSupabase> {
   const { createClient } = await import("@supabase/supabase-js");
   const { supabaseUrl } = await import("@/lib/supabase/config");
   const url = supabaseUrl();
-  return createClient(url as string, process.env.SUPABASE_SERVICE_ROLE_KEY as string, {
+  const client = createClient(url as string, process.env.SUPABASE_SERVICE_ROLE_KEY as string, {
     auth: { persistSession: false },
-  }) as unknown as AdminSupabase;
+  });
+  // Les fonctions d'administration des comptes (listUsers, inviteUserByEmail, updateUserById,
+  // generateLink) sont sous client.auth.admin dans supabase-js v2, pas sous client.auth.
+  return { from: (table: string) => client.from(table), auth: client.auth.admin } as unknown as AdminSupabase;
 }
 
 /**

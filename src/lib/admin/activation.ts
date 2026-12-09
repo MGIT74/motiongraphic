@@ -47,7 +47,9 @@ async function serviceClient(): Promise<ServiceClientLike | null> {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) return null;
   const { createClient } = await import("@supabase/supabase-js");
-  return createClient(url, key, { auth: { persistSession: false } }) as unknown as ServiceClientLike;
+  const client = createClient(url, key, { auth: { persistSession: false } });
+  // updateUserById est sous client.auth.admin dans supabase-js v2, pas sous client.auth.
+  return { from: (table: string) => client.from(table), auth: client.auth.admin } as unknown as ServiceClientLike;
 }
 
 interface InvitationRecord {
