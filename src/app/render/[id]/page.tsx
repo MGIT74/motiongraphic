@@ -18,10 +18,10 @@ export default async function RenderPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ k?: string }>;
+  searchParams: Promise<{ k?: string; fps?: string }>;
 }) {
   const { id } = await params;
-  const { k } = await searchParams;
+  const { k, fps } = await searchParams;
   if (!verifyRenderToken("render", id, k)) notFound();
 
   const stored = await loadStoredProject(id);
@@ -29,5 +29,5 @@ export default async function RenderPage({
 
   const visual = stored.project.media.filter((m) => m.kind !== "audio");
   const mediaUrls = await signedMediaUrls(visual, 3 * 3600).catch(() => ({}));
-  return <RenderStage project={stored.project} customTemplates={await publishedStudioCustomTemplates()} mediaUrls={mediaUrls} />;
+  return <RenderStage project={stored.project} customTemplates={await publishedStudioCustomTemplates()} mediaUrls={mediaUrls} fps={fps === "60" ? 60 : 30} />;
 }
