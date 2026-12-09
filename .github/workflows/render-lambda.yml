@@ -14,7 +14,7 @@ on:
     inputs:
       region:
         description: "Région AWS"
-        default: "eu-west-3"
+        default: "eu-north-1"
         required: true
       function_name:
         description: "Nom de la fonction Lambda"
@@ -22,7 +22,7 @@ on:
         required: true
       memory_mb:
         description: "Mémoire (Mo) — plus de mémoire = plus de processeur"
-        default: "4096"
+        default: "3008"
         required: true
 
 permissions:

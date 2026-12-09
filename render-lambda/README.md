@@ -11,7 +11,7 @@ dans le temps : page de rendu, musique, dépôt du MP4 et progression.
 
 ## Mise en place (une seule fois)
 
-Région conseillée : `eu-west-3` (Paris). Les étapes 2 et 4 créent des clés d'accès. Garde-les
+Région : `eu-north-1` (Stockholm). Le plan gratuit « projets » d'AWS n'autorise que la région choisie à la création du compte, plus us-east-1 et us-west-2 ; Paris (`eu-west-3`) y est refusé. Les étapes 2 et 4 créent des clés d'accès. Garde-les
 pour toi : elles se collent uniquement dans GitHub (étape 3) et dans XCloud (étape 5).
 
 ### 1. Compte AWS et alerte de budget
@@ -60,8 +60,8 @@ Ensuite, onglet **Security credentials → Create access key** (« Application r
 ### 3. Déployer la fonction depuis GitHub
 1. Dépôt `MGIT74/motiongraphic` → **Settings → Secrets and variables → Actions → New repository secret** :
    `AWS_ACCESS_KEY_ID` et `AWS_SECRET_ACCESS_KEY`, avec les clés de l'étape 2.
-2. Onglet **Actions → Rendu AWS Lambda → Run workflow**. Les valeurs proposées (Paris,
-   `motiongraphic-render`, 4096 Mo) conviennent.
+2. Onglet **Actions → Rendu AWS Lambda → Run workflow**. Les valeurs proposées (Stockholm `eu-north-1`,
+   `motiongraphic-render`, 3008 Mo, le maximum des nouveaux comptes AWS) conviennent.
 3. Le workflow construit l'image, crée la fonction, puis la teste. Il se termine par « Fonction prête ».
    Relance-le après chaque changement du dossier `render-lambda/`.
 
@@ -76,7 +76,7 @@ Remplace `ACCOUNT_ID` par le numéro de compte affiché en haut à droite de la 
     {
       "Effect": "Allow",
       "Action": "lambda:InvokeFunction",
-      "Resource": "arn:aws:lambda:eu-west-3:ACCOUNT_ID:function:motiongraphic-render"
+      "Resource": "arn:aws:lambda:eu-north-1:ACCOUNT_ID:function:motiongraphic-render"
     }
   ]
 }
@@ -90,7 +90,7 @@ Ajoute ces variables au site `studio.motiongraphic.si`, puis redéploie :
 | Variable | Valeur |
 |---|---|
 | `RENDER_LAMBDA_FUNCTION` | `motiongraphic-render` |
-| `RENDER_LAMBDA_REGION` | `eu-west-3` |
+| `RENDER_LAMBDA_REGION` | `eu-north-1` |
 | `RENDER_AWS_ACCESS_KEY_ID` | clé de l'étape 4 |
 | `RENDER_AWS_SECRET_ACCESS_KEY` | secret de l'étape 4 |
 | `RENDER_PUBLIC_URL` | `https://studio.motiongraphic.si` |
@@ -98,7 +98,7 @@ Ajoute ces variables au site `studio.motiongraphic.si`, puis redéploie :
 Pour revenir au rendu sur le serveur, retire `RENDER_LAMBDA_FUNCTION` et redéploie.
 
 ## Coût
-Lambda est facturé à la milliseconde, selon la mémoire réservée. La fonction tourne 4096 Mo
+Lambda est facturé à la milliseconde, selon la mémoire réservée. La fonction tourne avec 3008 Mo
 pendant la durée de chaque export, puis s'arrête. Rien n'est facturé entre deux exports. L'image
 est stockée dans ECR (environ 0,10 $/Go/mois, 5 versions gardées). Les rendus échoués ne sont
 jamais relancés automatiquement.
