@@ -12,7 +12,8 @@ import type { SfxKey } from "@/lib/studio/custom-animation";
 import { adminSupabase, loadStoredProject } from "./server-projects";
 import { signRenderToken } from "./token";
 import { projectDuration } from "@/lib/studio/project-model";
-import { downloadMedia } from "@/lib/media/server";
+import { downloadMedia, signedMediaUrls } from "@/lib/media/server";
+import { invokeRenderLambda, lambdaEnabled, type RenderTask } from "./lambda";
 
 /**
  * Moteur de rendu vidéo (serveur) :
@@ -44,6 +45,9 @@ export interface RenderJob {
   width?: number;
   height?: number;
   duration?: number;
+  /** Rendu effectué par AWS Lambda (progression reçue par /progress). */
+  lambda?: boolean;
+  sizeBytes?: number;
 }
 
 const BUCKET = "studio-renders";
@@ -244,8 +248,113 @@ export async function startRender(projectId: string): Promise<RenderJob> {
   };
   jobs.set(job.id, job);
   await persistJob(job);
+  if (lambdaEnabled()) {
+    // AWS Lambda : chaque export a sa propre machine, sans file d'attente sur ce serveur.
+    job.lambda = true;
+    try {
+      await invokeRenderLambda(await buildLambdaTask(job, stored.project));
+    } catch (error) {
+      job.status = "error";
+      job.error = error instanceof Error ? error.message : String(error);
+      job.finishedAt = new Date().toISOString();
+      await persistJob(job);
+    }
+    return job;
+  }
   queue = queue.then(() => runRender(job)).catch(() => undefined);
   return job;
+}
+
+/** Chemin du MP4 d'un rendu dans le bucket privé. */
+function renderStoragePath(job: Pick<RenderJob, "userId" | "projectId" | "id">) {
+  return `${job.userId}/${job.projectId}/${job.id}.mp4`;
+}
+
+/** Crée le bucket privé des rendus s'il n'existe pas ; renvoie la raison d'un échec. */
+async function ensureRenderBucket(client: Awaited<ReturnType<typeof adminSupabase>>): Promise<string | undefined> {
+  const { data: buckets, error: listError } = await client.storage.listBuckets();
+  if (listError) return `listBuckets : ${listError.message}`;
+  if (!buckets?.some((b) => b.name === BUCKET)) {
+    const { error: createError } = await client.storage.createBucket(BUCKET, { public: false });
+    if (createError && !/already exists/i.test(createError.message)) return `createBucket : ${createError.message}`;
+  }
+  return undefined;
+}
+
+/** Tâche signée pour la fonction Lambda (aucun secret : uniquement des liens limités dans le temps). */
+async function buildLambdaTask(job: RenderJob, project: import("@/lib/studio/project-model").StudioProject): Promise<RenderTask> {
+  const site = (process.env.RENDER_PUBLIC_URL || publicBaseUrl()).replace(/\/+$/, "");
+  if (!/^https?:\/\//.test(site) || (/127\.0\.0\.1|localhost/.test(site) && !process.env.RENDER_LAMBDA_ENDPOINT)) {
+    throw new Error("Adresse publique du Studio inconnue : définissez RENDER_PUBLIC_URL (ex. https://studio.motiongraphic.si).");
+  }
+  const size = renderStageSize(project);
+  const client = await adminSupabase();
+  const bucketError = await ensureRenderBucket(client);
+  if (bucketError) throw new Error(`Stockage des rendus indisponible : ${bucketError}`);
+  const storagePath = renderStoragePath(job);
+  const { data: upload, error: uploadError } = await client.storage.from(BUCKET).createSignedUploadUrl(storagePath, { upsert: true });
+  if (uploadError || !upload?.signedUrl) throw new Error(`Lien de dépôt du rendu impossible : ${uploadError?.message ?? "inconnu"}`);
+  job.storagePath = storagePath;
+
+  const audio = await prepareAudio(project, {
+    music: async (asset) => (await signedMediaUrls([asset], 3 * 3600))[asset.id] ?? null,
+    sfx: (sound) => `${site}${sfxPath(sound)}`,
+  });
+  return {
+    v: 1,
+    jobId: job.id,
+    renderUrl: `${site}/render/${encodeURIComponent(job.projectId)}?k=${signRenderToken("render", job.projectId)}`,
+    progressUrl: `${site}/api/studio/render/${job.id}/progress?k=${signRenderToken("progress", job.id)}`,
+    frames: job.frames,
+    fps: 30,
+    viewport: { width: Math.round(size.width), height: Math.round(size.height), deviceScaleFactor: size.deviceScaleFactor },
+    output: { width: job.width ?? project.width, height: job.height ?? project.height },
+    audio,
+    upload: { url: upload.signedUrl, method: "PUT", headers: { "x-upsert": "true" } },
+  };
+}
+
+/** Progression envoyée par la fonction Lambda (route signée /progress). */
+export async function applyLambdaProgress(
+  renderId: string,
+  update: { status?: unknown; framesDone?: unknown; frames?: unknown; error?: unknown; sizeBytes?: unknown }
+): Promise<boolean> {
+  let job = jobs.get(renderId);
+  if (!job) {
+    // Serveur redémarré pendant le rendu : l'état repart de la base.
+    try {
+      const client = await adminSupabase();
+      const { data } = await client.from("studio_renders").select("*").eq("id", renderId).maybeSingle();
+      if (!data) return false;
+      const row = data as { id: string; project_id: string; user_id: string; status: RenderStatus };
+      job = { id: row.id, projectId: row.project_id, userId: row.user_id, status: row.status, progress: 0, frames: 0, framesDone: 0, lambda: true };
+      job.storagePath = renderStoragePath(job);
+      jobs.set(job.id, job);
+    } catch {
+      return false;
+    }
+  }
+  if (!job.lambda || job.status === "done" || job.status === "error") return false;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
+  job.frames = num(update.frames) ?? job.frames;
+  job.framesDone = Math.min(job.frames || Infinity, num(update.framesDone) ?? job.framesDone);
+  job.progress = job.frames ? job.framesDone / job.frames : job.progress;
+  const before = job.status;
+  if (update.status === "running") {
+    job.status = "running";
+    job.startedAt ??= new Date().toISOString();
+  } else if (update.status === "done") {
+    job.status = "done";
+    job.progress = 1;
+    job.sizeBytes = num(update.sizeBytes);
+    job.finishedAt = new Date().toISOString();
+  } else if (update.status === "error") {
+    job.status = "error";
+    job.error = typeof update.error === "string" ? update.error.slice(0, 500) : "Rendu échoué sur AWS Lambda.";
+    job.finishedAt = new Date().toISOString();
+  }
+  if (job.status !== before) await persistJob(job);
+  return true;
 }
 
 async function runRender(job: RenderJob) {
@@ -259,7 +368,7 @@ async function runRender(job: RenderJob) {
   try {
     stage = await openStage(job.projectId);
     const { page } = stage;
-    const audioArgs = await prepareAudio(stage.stored.project, dir, job.id);
+    const audioArgs = await prepareAudio(stage.stored.project, localAudioSources(dir, job.id));
     const ffmpeg = spawn(
       await ffmpegPath(),
       [
@@ -322,13 +431,9 @@ async function runRender(job: RenderJob) {
 async function uploadToStorage(job: RenderJob, file: string): Promise<string | undefined> {
   try {
     const client = await adminSupabase();
-    const { data: buckets, error: listError } = await client.storage.listBuckets();
-    if (listError) return `listBuckets : ${listError.message}`;
-    if (!buckets?.some((b) => b.name === BUCKET)) {
-      const { error: createError } = await client.storage.createBucket(BUCKET, { public: false });
-      if (createError && !/already exists/i.test(createError.message)) return `createBucket : ${createError.message}`;
-    }
-    const storagePath = `${job.userId}/${job.projectId}/${job.id}.mp4`;
+    const bucketError = await ensureRenderBucket(client);
+    if (bucketError) return bucketError;
+    const storagePath = renderStoragePath(job);
     const { error } = await client.storage
       .from(BUCKET)
       .upload(storagePath, await readFile(file), { contentType: "video/mp4", upsert: true });
@@ -344,7 +449,28 @@ async function uploadToStorage(job: RenderJob, file: string): Promise<string | u
  * Piste musicale : téléchargée depuis le stockage puis mixée par ffmpeg
  * (décalage dans le fichier, début dans la vidéo, volume, fondus).
  */
-async function prepareAudio(project: import("@/lib/studio/project-model").StudioProject, dir: string, jobId: string) {
+export interface AudioSources {
+  /** Fichier local ou URL de la musique (null : indisponible, vidéo sans musique). */
+  music: (asset: import("@/lib/studio/project-model").MediaAsset) => Promise<string | null>;
+  /** Fichier local ou URL d'un son intégré (null : ignoré). */
+  sfx: (sound: SfxKey) => string | null;
+}
+
+/** Sources locales (rendu sur ce serveur) : musique téléchargée, sons lus sur le disque. */
+function localAudioSources(dir: string, jobId: string): AudioSources {
+  return {
+    music: async (asset) => {
+      const file = path.join(dir, `${jobId}-audio`);
+      return downloadMedia(asset.storagePath, file).then(() => file, () => null);
+    },
+    sfx: (sound) => {
+      const file = path.join(process.cwd(), "public", sfxPath(sound));
+      return existsSync(file) ? file : null;
+    },
+  };
+}
+
+export async function prepareAudio(project: import("@/lib/studio/project-model").StudioProject, sources: AudioSources) {
   const none = { inputs: [] as string[], filter: "", map: [] as string[], codec: [] as string[] };
   const inputs: string[] = [];
   const chains: string[] = [];
@@ -355,9 +481,8 @@ async function prepareAudio(project: import("@/lib/studio/project-model").Studio
   const audio = project.audio;
   const asset = audio ? project.media.find((m) => m.id === audio.assetId && m.kind === "audio") : undefined;
   if (audio && !audio.muted && asset) {
-    const file = path.join(dir, `${jobId}-audio`);
-    const ok = await downloadMedia(asset.storagePath, file).then(() => true, () => false); // indisponible : sans musique
-    if (ok) {
+    const file = await sources.music(asset); // indisponible : sans musique
+    if (file) {
       const total = projectDuration(project);
       const span = Math.max(0.1, total - audio.start);
       const available = asset.duration ? Math.max(0.1, asset.duration - audio.trimStart) : span;
@@ -381,8 +506,8 @@ async function prepareAudio(project: import("@/lib/studio/project-model").Studio
   const bySound = new Map<SfxKey, number[]>();
   for (const e of events) bySound.set(e.sound, [...(bySound.get(e.sound) ?? []), e.t]);
   for (const [sound, times] of bySound) {
-    const file = path.join(process.cwd(), "public", sfxPath(sound));
-    if (!existsSync(file)) continue;
+    const file = sources.sfx(sound);
+    if (!file) continue;
     inputs.push("-i", file);
     const outs = times.map((_, k) => `[s${index}_${k}]`);
     chains.push(`[${index}:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=0.9,asplit=${times.length}${outs.join("")}`);
@@ -412,17 +537,20 @@ export async function getRender(renderId: string): Promise<(RenderJob & { url?: 
       const client = await adminSupabase();
       const { data } = await client.from("studio_renders").select("*").eq("id", renderId).maybeSingle();
       if (!data) return null;
-      const row = data as { id: string; project_id: string; user_id: string; status: RenderStatus; storage_path: string | null; error: string | null };
+      const row = data as { id: string; project_id: string; user_id: string; status: RenderStatus; storage_path: string | null; error: string | null; updated_at?: string };
+      // Rendu Lambda en cours : il continue même si ce serveur a redémarré (15 min au plus).
+      const recent = !!row.updated_at && Date.now() - Date.parse(row.updated_at) < 16 * 60_000;
+      const alive = lambdaEnabled() && (row.status === "running" || row.status === "pending") && recent;
       job = {
         id: row.id,
         projectId: row.project_id,
         userId: row.user_id,
-        status: row.status === "running" ? "error" : row.status,
+        status: alive ? row.status : row.status === "running" ? "error" : row.status,
         progress: row.status === "done" ? 1 : 0,
         frames: 0,
         framesDone: 0,
         storagePath: row.storage_path ?? undefined,
-        error: row.status === "running" ? "Rendu interrompu (redémarrage du serveur). Relancez-le." : row.error ?? undefined,
+        error: !alive && row.status === "running" ? "Rendu interrompu (redémarrage du serveur). Relancez-le." : row.error ?? undefined,
       };
     } catch {
       return null;
@@ -442,7 +570,7 @@ export async function getRender(renderId: string): Promise<(RenderJob & { url?: 
   if (!url && job.localPath && existsSync(job.localPath)) {
     url = `${publicBaseUrl()}/api/studio/render/${job.id}/file?k=${signRenderToken("file", job.id)}`;
   }
-  const sizeBytes = job.localPath && existsSync(job.localPath) ? (await stat(job.localPath)).size : undefined;
+  const sizeBytes = job.localPath && existsSync(job.localPath) ? (await stat(job.localPath)).size : job.sizeBytes;
   return { ...job, url, sizeBytes };
 }
 
