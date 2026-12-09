@@ -61,7 +61,7 @@ Ensuite, onglet **Security credentials → Create access key** (« Application r
 1. Dépôt `MGIT74/motiongraphic` → **Settings → Secrets and variables → Actions → New repository secret** :
    `AWS_ACCESS_KEY_ID` et `AWS_SECRET_ACCESS_KEY`, avec les clés de l'étape 2.
 2. Onglet **Actions → Rendu AWS Lambda → Run workflow**. Les valeurs proposées (Stockholm `eu-north-1`,
-   `motiongraphic-render`, 4096 Mo) conviennent.
+   `motiongraphic-render`, 3008 Mo, le maximum des nouveaux comptes AWS) conviennent.
 3. Le workflow construit l'image, crée la fonction, puis la teste. Il se termine par « Fonction prête ».
    Relance-le après chaque changement du dossier `render-lambda/`.
 
@@ -98,7 +98,7 @@ Ajoute ces variables au site `studio.motiongraphic.si`, puis redéploie :
 Pour revenir au rendu sur le serveur, retire `RENDER_LAMBDA_FUNCTION` et redéploie.
 
 ## Coût
-Lambda est facturé à la milliseconde, selon la mémoire réservée. La fonction tourne 4096 Mo
+Lambda est facturé à la milliseconde, selon la mémoire réservée. La fonction tourne avec 3008 Mo
 pendant la durée de chaque export, puis s'arrête. Rien n'est facturé entre deux exports. L'image
 est stockée dans ECR (environ 0,10 $/Go/mois, 5 versions gardées). Les rendus échoués ne sont
 jamais relancés automatiquement.

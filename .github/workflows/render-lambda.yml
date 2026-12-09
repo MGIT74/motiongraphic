@@ -22,7 +22,7 @@ on:
         required: true
       memory_mb:
         description: "Mémoire (Mo) — plus de mémoire = plus de processeur"
-        default: "4096"
+        default: "3008"
         required: true
 
 permissions:
