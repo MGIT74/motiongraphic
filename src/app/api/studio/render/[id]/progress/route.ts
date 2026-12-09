@@ -13,6 +13,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   }
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body || typeof body !== "object") return NextResponse.json({ error: "Corps invalide." }, { status: 400 });
-  const ok = await applyLambdaProgress(id, body);
-  return NextResponse.json({ ok }, { status: ok ? 200 : 409 });
+  const result = await applyLambdaProgress(id, body);
+  if (result && typeof result === "object") return NextResponse.json({ ok: true, ...result });
+  return NextResponse.json({ ok: result }, { status: result ? 200 : 409 });
 }

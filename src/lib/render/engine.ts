@@ -318,7 +318,7 @@ async function buildLambdaTask(job: RenderJob, project: import("@/lib/studio/pro
 export async function applyLambdaProgress(
   renderId: string,
   update: { status?: unknown; framesDone?: unknown; frames?: unknown; error?: unknown; sizeBytes?: unknown }
-): Promise<boolean> {
+): Promise<boolean | { upload: RenderTask["upload"] }> {
   let job = jobs.get(renderId);
   if (!job) {
     // Serveur redémarré pendant le rendu : l'état repart de la base.
@@ -335,6 +335,19 @@ export async function applyLambdaProgress(
     }
   }
   if (!job.lambda || job.status === "done" || job.status === "error") return false;
+  if (update.status === "uploading") {
+    // Rendu terminé côté Lambda : lien de dépôt neuf (les liens signés expirent vite).
+    try {
+      const client = await adminSupabase();
+      const storagePath = job.storagePath ?? renderStoragePath(job);
+      const { data } = await client.storage.from(BUCKET).createSignedUploadUrl(storagePath, { upsert: true });
+      job.storagePath = storagePath;
+      job.framesDone = job.frames || job.framesDone;
+      return data?.signedUrl ? { upload: { url: data.signedUrl, method: "PUT", headers: { "x-upsert": "true" } } } : true;
+    } catch {
+      return true;
+    }
+  }
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
   job.frames = num(update.frames) ?? job.frames;
   job.framesDone = Math.min(job.frames || Infinity, num(update.framesDone) ?? job.framesDone);
@@ -397,10 +410,16 @@ async function runRender(job: RenderJob) {
       if (!ffmpeg.stdin.write(buf)) await new Promise<void>((resolve) => ffmpeg.stdin.once("drain", () => resolve()));
     };
 
-    const stageLocator = page.locator("[data-render-stage]");
+    // Capture rapide (≈ 4× plus rapide que locator.screenshot) : appel direct à Chrome,
+    // zone fixe de la scène, encodage optimisé pour la vitesse.
+    const box = await page.locator("[data-render-stage]").boundingBox();
+    if (!box) throw new Error("Scène de rendu introuvable.");
+    const cdp = await page.context().newCDPSession(page);
+    const clip = { x: box.x, y: box.y, width: box.width, height: box.height, scale: 1 };
     for (let i = 0; i < job.frames; i += 1) {
       await page.evaluate((t) => window.__mgsiRender!.seek(t), i / 30);
-      const frame = await stageLocator.screenshot({ type: "jpeg", quality: 92 });
+      const { data } = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 90, clip, optimizeForSpeed: true });
+      const frame = Buffer.from(data, "base64");
       await write(frame);
       job.framesDone = i + 1;
       job.progress = (i + 1) / job.frames;
