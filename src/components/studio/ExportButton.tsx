@@ -22,7 +22,7 @@ function loadOptions(): ExportOptions {
   }
 }
 
-/** Choix de qualité de l'export : résolution (1080p / 4K) et fluidité (30 / 60 i/s). */
+/** Choix de l'export web : Full HD, fluidité 30 ou 60 i/s (la 4K viendra avec les applications PC / Mac). */
 function ExportOptionsMenu({ options, onChange }: { options: ExportOptions; onChange: (o: ExportOptions) => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
@@ -38,7 +38,7 @@ function ExportOptionsMenu({ options, onChange }: { options: ExportOptions; onCh
     `flex-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
       disabled ? "cursor-not-allowed text-muted/40" : active ? "bg-accent text-white" : "cursor-pointer text-muted hover:text-ink"
     }`;
-  const label = `${options.resolution === "4k" ? "4K" : "1080p"} · ${options.fps}`;
+  const label = `1080p · ${options.fps}`;
   return (
     <span ref={ref} className="relative">
       <button
@@ -54,23 +54,6 @@ function ExportOptionsMenu({ options, onChange }: { options: ExportOptions; onCh
       {open ? (
         <span className="absolute right-0 top-11 z-50 flex w-56 flex-col gap-3 rounded-xl border border-line bg-elevated p-3 shadow-2xl">
           <span className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-muted">Résolution</span>
-            <span className="flex gap-1 rounded-lg bg-ink/5 p-0.5">
-              <button type="button" className={seg(options.resolution === "1080p")} onClick={() => onChange({ ...options, resolution: "1080p" })}>
-                1080p
-              </button>
-              <button
-                type="button"
-                className={seg(options.resolution === "4k", options.fps === 60)}
-                disabled={options.fps === 60}
-                title={options.fps === 60 ? "La 4K se fait en 30 i/s" : undefined}
-                onClick={() => onChange({ ...options, resolution: "4k" })}
-              >
-                4K
-              </button>
-            </span>
-          </span>
-          <span className="flex flex-col gap-1.5">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-muted">Fluidité</span>
             <span className="flex gap-1 rounded-lg bg-ink/5 p-0.5">
               <button type="button" className={seg(options.fps === 30)} onClick={() => onChange({ ...options, fps: 30 })}>
@@ -78,9 +61,7 @@ function ExportOptionsMenu({ options, onChange }: { options: ExportOptions; onCh
               </button>
               <button
                 type="button"
-                className={seg(options.fps === 60, options.resolution === "4k")}
-                disabled={options.resolution === "4k"}
-                title={options.resolution === "4k" ? "Le 60 i/s se fait en 1080p" : undefined}
+                className={seg(options.fps === 60)}
                 onClick={() => onChange({ ...options, fps: 60 })}
               >
                 60 i/s
@@ -88,7 +69,7 @@ function ExportOptionsMenu({ options, onChange }: { options: ExportOptions; onCh
             </span>
           </span>
           <span className="text-[10px] leading-snug text-muted">
-            4K : texte plus net sur grand écran. 60 i/s : mouvements plus fluides. Les deux allongent un peu l&apos;export.
+            Export en Full HD (1920×1080). 60 i/s : mouvements plus fluides, export environ deux fois plus long.
           </span>
         </span>
       ) : null}
