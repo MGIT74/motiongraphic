@@ -8,7 +8,7 @@ import { AwsClient } from "aws4fetch";
  *
  * Variables du serveur :
  *   RENDER_LAMBDA_FUNCTION          nom (ou ARN) de la fonction, ex. motiongraphic-render
- *   RENDER_LAMBDA_REGION            région AWS, ex. eu-west-3
+ *   RENDER_LAMBDA_REGION            région AWS, ex. eu-north-1
  *   RENDER_AWS_ACCESS_KEY_ID        clé d'un utilisateur IAM limité à lambda:InvokeFunction
  *   RENDER_AWS_SECRET_ACCESS_KEY
  *   RENDER_PUBLIC_URL (facultatif)  adresse publique du Studio, sinon NEXT_PUBLIC_SITE_URL

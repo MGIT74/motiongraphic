@@ -14,7 +14,7 @@ on:
     inputs:
       region:
         description: "Région AWS"
-        default: "eu-west-3"
+        default: "eu-north-1"
         required: true
       function_name:
         description: "Nom de la fonction Lambda"
