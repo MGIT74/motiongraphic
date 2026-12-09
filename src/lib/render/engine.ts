@@ -567,7 +567,10 @@ async function runRender(job: RenderJob) {
     const box = await page.locator("[data-render-stage]").boundingBox();
     if (!box) throw new Error("Scène de rendu introuvable.");
     const cdp = await page.context().newCDPSession(page);
-    const clip = { x: box.x, y: box.y, width: box.width, height: box.height, scale: 1 };
+    // scale = facteur d'échelle de l'appareil : sans lui, Chrome capture en pixels CSS
+    // (1000 px de large) et la vidéo est agrandie, donc floue.
+    const scale = await page.evaluate(() => window.devicePixelRatio);
+    const clip = { x: box.x, y: box.y, width: box.width, height: box.height, scale };
     for (let i = 0; i < job.frames; i += 1) {
       await page.evaluate((t) => window.__mgsiRender!.seek(t), i / 30);
       const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip, optimizeForSpeed: true });
