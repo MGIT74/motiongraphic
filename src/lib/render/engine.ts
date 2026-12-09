@@ -538,11 +538,11 @@ async function runRender(job: RenderJob) {
       await ffmpegPath(),
       [
         "-y", "-loglevel", "error",
-        "-f", "image2pipe", "-framerate", "30", "-c:v", "mjpeg", "-i", "-",
+        "-f", "image2pipe", "-framerate", "30", "-c:v", "png", "-i", "-",
         ...audioArgs.inputs,
         "-filter_complex", `[0:v]scale=${job.width}:${job.height}:flags=lanczos,setsar=1[v]${audioArgs.filter}`,
         "-map", "[v]", ...audioArgs.map,
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "medium", "-x264-params", "aq-mode=3", "-crf", "16", "-pix_fmt", "yuv420p",
         ...audioArgs.codec,
         "-t", String(job.frames / 30),
         "-movflags", "+faststart", out,
@@ -570,7 +570,7 @@ async function runRender(job: RenderJob) {
     const clip = { x: box.x, y: box.y, width: box.width, height: box.height, scale: 1 };
     for (let i = 0; i < job.frames; i += 1) {
       await page.evaluate((t) => window.__mgsiRender!.seek(t), i / 30);
-      const { data } = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 90, clip, optimizeForSpeed: true });
+      const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip, optimizeForSpeed: true });
       const frame = Buffer.from(data, "base64");
       await write(frame);
       job.framesDone = i + 1;

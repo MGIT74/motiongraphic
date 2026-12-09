@@ -26,6 +26,19 @@ import ffmpegStatic from "ffmpeg-static";
 
 const PROGRESS_EVERY_MS = 1000;
 
+/** Réglages de qualité (surchargeables pour des essais : variables d'environnement de la fonction). */
+// Capture PNG (sans perte : pas de blocs JPEG dans les dégradés sombres) puis H.264 soigné :
+// CRF 16, preset medium, aq-mode 3 (protège les zones sombres). L'encodage reste bien plus
+// rapide que la capture, il ne ralentit donc pas le rendu.
+const QUALITY = {
+  capture: process.env.RENDER_CAPTURE || "png",
+  jpeg: Number(process.env.RENDER_JPEG_QUALITY || 95),
+  crf: String(process.env.RENDER_CRF || "16"),
+  preset: process.env.RENDER_PRESET || "medium",
+  tune: process.env.RENDER_TUNE || "",
+  params: process.env.RENDER_X264_PARAMS ?? "aq-mode=3",
+};
+
 /** Vérifie la forme de la tâche (refuse toute entrée inattendue). */
 function parseTask(event) {
   const task = typeof event === "string" ? JSON.parse(event) : event?.body ? JSON.parse(event.body) : event;
@@ -137,7 +150,10 @@ async function renderFrames(task, from, to, ffmpeg, timing) {
       const a = Date.now();
       await page.evaluate((t) => window.__mgsiRender.seek(t), i / fps);
       const b = Date.now();
-      const { data } = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 90, clip, optimizeForSpeed: true });
+      const { data } = await cdp.send(
+        "Page.captureScreenshot",
+        QUALITY.capture === "png" ? { format: "png", clip, optimizeForSpeed: true } : { format: "jpeg", quality: QUALITY.jpeg, clip, optimizeForSpeed: true }
+      );
       timing.seekMs += b - a;
       timing.shotMs += Date.now() - b;
       await ffmpeg.write(Buffer.from(data, "base64"));
@@ -168,10 +184,13 @@ async function uploadFile(task, file, contentType, framesDone) {
 }
 
 const videoArgs = (task) => [
-  "-f", "image2pipe", "-framerate", String(task.fps || 30), "-c:v", "mjpeg", "-i", "-",
+  "-f", "image2pipe", "-framerate", String(task.fps || 30), "-c:v", QUALITY.capture === "png" ? "png" : "mjpeg", "-i", "-",
 ];
 const scale = (task) => `[0:v]scale=${task.output.width}:${task.output.height}:flags=lanczos,setsar=1[v]`;
-const x264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"];
+const x264 = [
+  "-c:v", "libx264", "-preset", QUALITY.preset, ...(QUALITY.tune ? ["-tune", QUALITY.tune] : []),
+  ...(QUALITY.params ? ["-x264-params", QUALITY.params] : []), "-crf", QUALITY.crf, "-pix_fmt", "yuv420p",
+];
 
 /** Vidéo complète (audio compris) sur cette machine. */
 async function runFull(task, out, timing) {
