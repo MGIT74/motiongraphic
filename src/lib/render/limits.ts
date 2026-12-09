@@ -30,9 +30,18 @@ export interface ExportOptions {
   resolution: "1080p" | "4k";
 }
 
+/**
+ * La version web exporte en Full HD (1080p) ; la 4K est réservée aux futures applications
+ * PC / Mac. Le rendu 4K reste prêt côté serveur, activé seulement si `allow4k` est vrai.
+ */
+export const WEB_ALLOWS_4K = false;
+
 /** Valeurs sûres ; la 4K se fait en 30 i/s (le 60 i/s en 4K serait trop long à rendre). */
-export function normalizeExportOptions(input: { fps?: unknown; resolution?: unknown } | null | undefined): ExportOptions {
-  const resolution = input?.resolution === "4k" ? "4k" : "1080p";
+export function normalizeExportOptions(
+  input: { fps?: unknown; resolution?: unknown } | null | undefined,
+  { allow4k = WEB_ALLOWS_4K }: { allow4k?: boolean } = {}
+): ExportOptions {
+  const resolution = allow4k && input?.resolution === "4k" ? "4k" : "1080p";
   const fps = input?.fps === 60 && resolution !== "4k" ? 60 : 30;
   return { fps, resolution };
 }
