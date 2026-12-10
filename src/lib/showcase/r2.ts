@@ -76,7 +76,10 @@ export async function putText(c: R2Config, key: string, body: string, type = "ap
 /** Envoi direct d'un fichier depuis le serveur (exports du Studio publiés dans la galerie). */
 export async function putBytes(c: R2Config, key: string, body: ArrayBuffer, type: string): Promise<{ ok: true } | { ok: false; detail: string }> {
   try {
-    const res = await c.client.fetch(objectUrl(c, key), { method: "PUT", headers: { "content-type": type }, body });
+    // Signature à part, puis envoi avec le corps en octets : fetch annonce alors sa taille
+    // (Content-Length). Un Request signé renvoyé tel quel part en flux, que R2 refuse (411).
+    const signed = await c.client.sign(objectUrl(c, key), { method: "PUT", headers: { "content-type": type }, body });
+    const res = await fetch(signed.url, { method: "PUT", headers: signed.headers, body: new Uint8Array(body) });
     if (res.ok) return { ok: true };
     const text = (await res.text().catch(() => "")).replace(/\s+/g, " ");
     const code = /<Code>([^<]+)<\/Code>/.exec(text)?.[1];
