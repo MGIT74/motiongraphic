@@ -62,7 +62,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   const itemId = crypto.randomUUID();
   const key = pendingKey(itemId, "video/mp4");
-  if (!(await putBytes(r2, key, bytes, "video/mp4"))) return fail(502, "Envoi vers la galerie impossible pour le moment.");
+  const sent = await putBytes(r2, key, bytes, "video/mp4");
+  if (!sent.ok) {
+    console.error(`[galerie] envoi R2 refusé (${bytes.byteLength} octets) : ${sent.detail}`);
+    return fail(502, `Envoi vers la galerie impossible pour le moment (${sent.detail}).`);
+  }
 
   const { error } = await db.from("showcase_items").insert({
     id: itemId,
