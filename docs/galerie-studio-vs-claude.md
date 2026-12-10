@@ -36,3 +36,40 @@ Une vidéo `made_with = "studio"` publiée depuis le Studio vient de notre propr
 - Bouton **« Publier »** à côté de « Télécharger le MP4 » après un export, qui ouvre une fenêtre avec : titre, prompt, nom affiché, lien du post (facultatif), accord de diffusion (obligatoire) et accord « Utiliser ce modèle » (facultatif).
 - La vidéo est copiée du stockage des exports vers R2, puis passe en modération dans `/admin/galerie`. Limite : 10 publications par jour et par compte.
 - Admin : badges, choix « Studio + Claude / Claude seul », sélection de la vidéo de comparaison.
+
+---
+
+# Inscription à la bêta (entreprises SaaS) — décision du 10 déc. 2026
+
+La bêta est **sur invitation**, réservée d'abord aux entreprises SaaS. Le paiement (Whop, crédits d'export) viendra plus tard.
+
+## API (Studio)
+
+`POST https://studio.motiongraphic.si/api/beta/request` (CORS motiongraphic.si), en JSON :
+
+| Champ | Obligatoire | Notes |
+|---|---|---|
+| `email` | oui | email professionnel conseillé (les adresses personnelles sont signalées dans l'admin) |
+| `company` | oui | nom de l'entreprise (120 caractères au plus) |
+| `name`, `role` | non | nom et poste |
+| `website` | non | `https` ajouté si absent |
+| `team_size` | non | `"1"`, `"2-10"`, `"11-50"`, `"51-200"`, `"200+"` |
+| `use_case` | non | besoin en vidéo (2 000 caractères au plus) |
+| `source` | non | comment la personne a connu MotionGraphic |
+| `company_url` | — | **champ piège anti-robot** : champ texte caché (`display:none`, `tabindex="-1"`, `autocomplete="off"`), toujours vide pour un humain |
+
+Réponses :
+- `201 { ok: true }` : la demande est enregistrée. La réponse est identique pour un email nouveau, déjà en attente ou déjà invité.
+- `400 { ok: false, error }` : le message d'erreur est en français, à afficher tel quel.
+- `429` : trop de demandes depuis ce visiteur.
+- `503` : les inscriptions ne sont pas encore ouvertes (migration non appliquée).
+
+## Côté site
+
+- Bouton **« Rejoindre la bêta »** dans l'en-tête et dans le hero, qui ouvre un formulaire avec les champs ci-dessus.
+- Texte indicatif : « Bêta privée pour les entreprises SaaS. Nous vous écrivons quand votre accès est prêt. »
+- Après l'envoi : « Merci ! Votre demande est bien reçue. Nous vous envoyons votre invitation par email dès qu'une place se libère. »
+
+## Admin
+
+La page `/admin/beta` (« Demandes de bêta ») propose « Inviter », « Refuser » et « Remettre à traiter ». « Inviter » envoie l'email d'invitation du système de comptes existant.

@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   Plug,
   Settings,
+  Sparkles,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -29,6 +30,7 @@ const WORKSPACE: NavItem[] = [
   { href: "/admin/lab", label: "Template Lab", Icon: Code2 },
 ];
 const PLATFORM: NavItem[] = [
+  { href: "/admin/beta", label: "Demandes de bêta", Icon: Sparkles },
   { href: "/admin/users", label: "Gestion des utilisateurs", Icon: Users },
   { href: "/admin/galerie", label: "Galerie du site", Icon: Film },
   { href: "/admin/exports", label: "Exports vidéo", Icon: Activity },
