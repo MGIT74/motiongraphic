@@ -74,9 +74,16 @@ export async function putText(c: R2Config, key: string, body: string, type = "ap
 }
 
 /** Envoi direct d'un fichier depuis le serveur (exports du Studio publiés dans la galerie). */
-export async function putBytes(c: R2Config, key: string, body: ArrayBuffer, type: string): Promise<boolean> {
-  const res = await c.client.fetch(objectUrl(c, key), { method: "PUT", headers: { "content-type": type }, body });
-  return res.ok;
+export async function putBytes(c: R2Config, key: string, body: ArrayBuffer, type: string): Promise<{ ok: true } | { ok: false; detail: string }> {
+  try {
+    const res = await c.client.fetch(objectUrl(c, key), { method: "PUT", headers: { "content-type": type }, body });
+    if (res.ok) return { ok: true };
+    const text = (await res.text().catch(() => "")).replace(/\s+/g, " ");
+    const code = /<Code>([^<]+)<\/Code>/.exec(text)?.[1];
+    return { ok: false, detail: `R2 ${res.status}${code ? ` ${code}` : ""}` };
+  } catch (error) {
+    return { ok: false, detail: error instanceof Error ? error.message.slice(0, 120) : "erreur réseau" };
+  }
 }
 
 export const publicVideoUrl = (c: R2Config, key: string) => `${c.publicUrl}/${key}`;
