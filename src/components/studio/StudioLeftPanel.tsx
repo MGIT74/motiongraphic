@@ -16,6 +16,10 @@ const TRANSITION_LABELS: Record<string, string> = {
   "slide-up": "Glissement ↑",
   wipe: "Volet",
   zoom: "Zoom",
+  morph: "Morph doux",
+  blur: "Fondu flou",
+  whip: "Glissé rapide (flou)",
+  "zoom-through": "Zoom traversant",
 };
 
 export type LeftPanelTab = "scenes" | "library" | "media" | "brand";

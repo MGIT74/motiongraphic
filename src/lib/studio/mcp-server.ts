@@ -338,7 +338,8 @@ const TRANSITION_PROPERTIES = {
   transition: {
     type: "string",
     enum: SCENE_TRANSITIONS,
-    description: "Transition d'entrée depuis la scène précédente : none (coupe), fade, slide-left, slide-up, wipe, zoom.",
+    description:
+      "Transition d'entrée depuis la scène précédente : none (coupe), fade, morph (morph doux : l'ancienne scène grossit et se floute, la nouvelle arrive nette), blur (fondu flou), whip (glissé rapide avec flou), zoom-through (zoom traversant), slide-left, slide-up, wipe, zoom. Les deux scènes s'animent pendant la transition.",
   },
   transition_duration: { type: "number", description: "Durée de la transition (0,2 à 2 s, défaut 0,6)." },
 } as const;
