@@ -229,13 +229,34 @@ export interface StudioScene {
   transition?: SceneTransition;
 }
 
-export type SceneTransitionType = "none" | "fade" | "slide-left" | "slide-up" | "wipe" | "zoom";
+export type SceneTransitionType =
+  | "none"
+  | "fade"
+  | "slide-left"
+  | "slide-up"
+  | "wipe"
+  | "zoom"
+  | "morph"
+  | "blur"
+  | "whip"
+  | "zoom-through";
 export interface SceneTransition {
   type: SceneTransitionType;
   /** Durée en secondes (0,2 à 2, limitée à la moitié de la scène). */
   duration: number;
 }
-export const SCENE_TRANSITIONS: SceneTransitionType[] = ["none", "fade", "slide-left", "slide-up", "wipe", "zoom"];
+export const SCENE_TRANSITIONS: SceneTransitionType[] = [
+  "none",
+  "fade",
+  "morph",
+  "blur",
+  "whip",
+  "zoom-through",
+  "slide-left",
+  "slide-up",
+  "wipe",
+  "zoom",
+];
 
 export function sanitizeTransition(input: unknown): SceneTransition | null {
   if (typeof input !== "object" || input === null) return null;

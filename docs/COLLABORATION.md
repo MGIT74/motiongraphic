@@ -57,6 +57,7 @@ dans la PR (« touche aussi : … »).
 
 ## 3. En cours
 
+- [Claude] `feat/transitions-douces` — **réalisé** : transitions de scène où les deux scènes s'animent (sortante + entrante), flou proportionnel à la scène (cqw), 4 nouveaux types `morph`, `blur`, `whip`, `zoom-through` (contrat `SceneTransitionType` étendu, rétrocompatible).
 - [OpenCode] `feat/template-lab-studio-pipeline` (PR #31) — **réalisé** : capacités timeline/MP4 calculées (contrat `__MGS_TIMELINE__ = { duration, outAt, renderAt(time, params) }`), runtime sandbox déterministe (SEEK/FRAME_READY, sessions, CSP, quotas, neutralisation réseau/eval/img), catalogue Studio unifié (`/studio` + `/render` relisent le store à chaque requête), starter codes (libre + renderAt), tests `test:security` (12 contrôles), `test:export` (MP4 réel 16:9/9:16/1:1), contrôle CI des templates sandbox via /dev/template-check.
 
 - [ChatGPT] `fix/template-lab-supabase-row-mapping` — correction du mapping des lignes Supabase côté admin et serveur ; code terminé, CI/revue en attente. Zone administration modifiée de façon ciblée.

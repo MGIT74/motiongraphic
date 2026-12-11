@@ -35,16 +35,22 @@ export default function StageLayers({
   // Structure identique avec ou sans transition : les calques de la scène courante ne sont
   // jamais remontés (pas de rechargement de leur bac à sable au début d'une transition).
   const p = inTransition ? easeInOut(Math.min(1, Math.max(0, (time - sceneStart) / tDur))) : 1;
+  const styles = inTransition ? transitionStyles(scene.transition!.type, p) : null;
   return (
-    <div className="absolute inset-0 overflow-hidden" {...(inTransition ? { "data-canvas-surface": "" } : {})}>
+    <div
+      className="absolute inset-0 overflow-hidden"
+      // Unités cqw : le flou des transitions suit la taille réelle de la scène (aperçu ou export).
+      style={{ containerType: "size" }}
+      {...(inTransition ? { "data-canvas-surface": "" } : {})}
+    >
       {inTransition ? (
-        <div className="absolute inset-0" style={{ pointerEvents: "none" }}>
+        <div className="absolute inset-0" style={{ pointerEvents: "none", ...styles!.outgoing }}>
           <SceneLayers project={project} sceneIndex={sceneIndex - 1} time={sceneStart} endState />
         </div>
       ) : null}
       <div
         className="absolute inset-0"
-        style={inTransition ? transitionStyle(scene.transition!.type, p) : undefined}
+        style={styles ? styles.incoming : undefined}
         {...(inTransition ? { "data-scene-transition": scene.transition!.type } : {})}
       >
         {current}
@@ -71,20 +77,79 @@ function easeInOut(x: number): number {
   return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 }
 
-function transitionStyle(type: SceneTransitionType, p: number): CSSProperties {
+/**
+ * Mouvement + flou d'une scène pendant une transition. Le flou est proportionnel à la largeur
+ * de la scène (unités cqw : identique en aperçu et à l'export). Une scène floutée est légèrement
+ * agrandie pour que son bord flou (qui laisserait voir du noir) reste hors cadre.
+ */
+function layerFx(o: { scale?: number; blur?: number; x?: number; opacity?: number }): CSSProperties {
+  const blur = o.blur ?? 0;
+  const scale = (o.scale ?? 1) * (1 + 0.045 * blur);
+  const parts: string[] = [];
+  if (o.x) parts.push(`translateX(${o.x.toFixed(3)}%)`);
+  if (Math.abs(scale - 1) > 1e-4) parts.push(`scale(${scale.toFixed(4)})`);
+  const style: CSSProperties = {};
+  if (parts.length) style.transform = parts.join(" ");
+  if (blur > 0.01) style.filter = `blur(${blur.toFixed(3)}cqw)`;
+  if (o.opacity !== undefined && o.opacity < 1) style.opacity = Math.max(0, o.opacity);
+  return style;
+}
+
+/**
+ * Styles d'une transition à l'avancement `p` (0 → 1, déjà adouci) : la scène sortante
+ * (figée dans son état final) ET la scène entrante s'animent, pour un enchaînement fluide.
+ * La scène sortante reste opaque dessous ; la scène entrante apparaît par-dessus.
+ */
+export function transitionStyles(
+  type: SceneTransitionType,
+  p: number
+): { outgoing: CSSProperties; incoming: CSSProperties } {
+  const peak = Math.sin(Math.PI * p); // 0 → 1 → 0 : maximum au milieu de la transition
   switch (type) {
     case "fade":
-      return { opacity: p };
+      return { outgoing: {}, incoming: { opacity: p } };
     case "slide-left":
-      return { transform: `translateX(${(1 - p) * 100}%)` };
+      return {
+        outgoing: { transform: `translateX(${-p * 30}%)` },
+        incoming: { transform: `translateX(${(1 - p) * 100}%)` },
+      };
     case "slide-up":
-      return { transform: `translateY(${(1 - p) * 100}%)` };
+      return {
+        outgoing: { transform: `translateY(${-p * 30}%)` },
+        incoming: { transform: `translateY(${(1 - p) * 100}%)` },
+      };
     case "wipe":
-      return { clipPath: `inset(0 ${(1 - p) * 100}% 0 0)` };
+      return { outgoing: {}, incoming: { clipPath: `inset(0 ${(1 - p) * 100}% 0 0)` } };
     case "zoom":
-      return { opacity: p, transform: `scale(${1.12 - 0.12 * p})` };
+      return {
+        outgoing: layerFx({ scale: 1 + 0.06 * p, blur: p * 0.6 }),
+        incoming: layerFx({ scale: 1.12 - 0.12 * p, blur: (1 - p) * 0.6, opacity: p }),
+      };
+    case "morph":
+      // L'ancienne scène grossit et se floute, la nouvelle se pose en douceur et devient nette.
+      return {
+        outgoing: layerFx({ scale: 1 + 0.14 * p, blur: p * 2.2 }),
+        incoming: layerFx({ scale: 1.08 - 0.08 * p, blur: (1 - p) * 2.2, opacity: Math.min(1, p * 1.3) }),
+      };
+    case "blur":
+      return {
+        outgoing: layerFx({ blur: p * 1.6 }),
+        incoming: layerFx({ blur: (1 - p) * 1.6, opacity: p }),
+      };
+    case "whip":
+      // Glissé rapide : les deux scènes partent ensemble, flou maximal au milieu (effet de vitesse).
+      return {
+        outgoing: layerFx({ x: -p * 100, blur: peak * 2.4 }),
+        incoming: layerFx({ x: (1 - p) * 100, blur: peak * 2.4 }),
+      };
+    case "zoom-through":
+      // On « traverse » la scène sortante : elle s'agrandit fortement, la nouvelle émerge derrière.
+      return {
+        outgoing: layerFx({ scale: 1 + 1.2 * p, blur: p * 2.5, opacity: 1 - Math.max(0, (p - 0.55) / 0.45) }),
+        incoming: layerFx({ scale: 1.25 - 0.25 * p, blur: (1 - p) * 1.8, opacity: Math.min(1, p * 1.4) }),
+      };
     default:
-      return {};
+      return { outgoing: {}, incoming: {} };
   }
 }
 
