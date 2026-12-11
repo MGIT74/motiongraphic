@@ -944,7 +944,7 @@ export const MCP_PROJECT_TOOLS = [
   },
   {
     name: "get_timeline",
-    description: "Renvoie la timeline complète du projet (scènes, éléments, configs, durées). Le code des animations sur mesure est regroupé dans `codes` ; chaque calque y renvoie par custom.code = \"@code:<clé>\".",
+    description: "Renvoie la timeline complète du projet (scènes, éléments, configs, durées). Le code des animations sur mesure est regroupé dans `codes` ; chaque calque y renvoie par custom.code = \"@code:<clé>\". Le code des animations de la bibliothèque MotionGraphic n'est pas communiqué (réglages seulement).",
     inputSchema: {
       type: "object",
       required: ["project_id"],
@@ -960,7 +960,13 @@ export const MCP_PROJECT_TOOLS = [
       // Les logos (data URL de plusieurs centaines de Ko) sont abrégés dans la réponse.
       // Format compact : le code des animations sur mesure est dans `codes` (une fois),
       // chaque calque y renvoie par `custom.code = "@code:<clé>"`.
-      return JSON.stringify(JSON.parse(serializeProject(project)), (key, value) =>
+      let timeline = JSON.parse(serializeProject(project));
+      // Jetons utilisateurs : le code des animations de la bibliothèque MotionGraphic n'est pas communiqué.
+      if (requireMcpPrincipal().kind !== "legacy") {
+        const { redactLibraryCodes } = await import("./mcp-redact");
+        timeline = redactLibraryCodes(timeline, CUSTOM_PRESETS.map((p) => p.code));
+      }
+      return JSON.stringify(timeline, (key, value) =>
         key === "logoUrl" && typeof value === "string" ? `(logo ${Math.round(value.length / 1024)} Ko)` : value
       );
     },
