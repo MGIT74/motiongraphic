@@ -45,7 +45,7 @@ function ExportOptionsMenu({ options, onChange }: { options: ExportOptions; onCh
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-full border border-line px-2.5 text-[11px] font-medium text-muted transition-colors hover:text-ink"
+        className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-line px-2.5 text-[11px] font-medium text-muted transition-colors hover:text-ink"
         aria-label={`Qualité de l'export : ${label} images par seconde`}
         aria-expanded={open}
       >
@@ -184,7 +184,7 @@ export default function ExportButton({
   };
 
   const base =
-    "inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors";
+    "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-medium transition-colors";
 
   if (state.kind === "running" && state.queue) {
     // File d'attente : l'export partira dès que des machines de rendu seront libres.
@@ -211,7 +211,7 @@ export default function ExportButton({
   }
   if (state.kind === "done") {
     return (
-      <span className="inline-flex items-center gap-1">
+      <span className="inline-flex shrink-0 items-center gap-1">
         <a href={state.url} className={`${base} border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20`} download>
           <Download className="h-3.5 w-3.5" aria-hidden="true" /> {compact ? "MP4" : "Télécharger le MP4"}
         </a>
@@ -232,7 +232,7 @@ export default function ExportButton({
     );
   }
   return (
-    <span className="inline-flex items-center gap-2">
+    <span className="inline-flex shrink-0 items-center gap-2">
       {state.kind === "error" && !compact ? (
         <span className="max-w-56 truncate text-[11px] text-red-300" title={state.message}>
           {friendlyError(state.message, "export").title}
@@ -246,7 +246,13 @@ export default function ExportButton({
         aria-label="Exporter MP4"
         title={tooLong ? "Export limité à 2 minutes pour l'instant" : undefined}
       >
-        <Film className="h-3.5 w-3.5" aria-hidden="true" /> {compact ? <span className="sr-only">Exporter MP4</span> : "Exporter MP4"}
+        <Film className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+        {compact ? <span className="sr-only">Exporter MP4</span> : (
+          <>
+            <span className="xl:hidden">Exporter</span>
+            <span className="hidden xl:inline">Exporter MP4</span>
+          </>
+        )}
       </button>
     </span>
   );
