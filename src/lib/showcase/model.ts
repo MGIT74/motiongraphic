@@ -130,7 +130,8 @@ export interface SubmissionInput {
   post_url: string;
   platform: PostPlatform;
   handle: string | null;
-  prompt_location: PromptLocation;
+  /** Facultatif : le formulaire public ne pose plus la question. */
+  prompt_location: PromptLocation | null;
   type: ShowcaseType;
   size: number;
   prompt_text: string | null;
@@ -141,14 +142,14 @@ export function validateSubmission(body: unknown): { ok: true; value: Submission
   const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
   const post = parsePostUrl(b.post_url);
   if (!post) return { ok: false, error: POST_URL_ERROR };
-  if (!PROMPT_LOCATIONS.includes(b.prompt_location as PromptLocation)) return { ok: false, error: "Indiquez où se trouve le prompt." };
+  const promptLocation = PROMPT_LOCATIONS.includes(b.prompt_location as PromptLocation) ? (b.prompt_location as PromptLocation) : null;
   if (b.rights !== true) return { ok: false, error: "Confirmez que la vidéo est la vôtre et que vous acceptez sa publication." };
   if (typeof b.type !== "string" || !(b.type in SHOWCASE_TYPES)) return { ok: false, error: "Vidéo MP4 ou WebM uniquement." };
   const size = Number(b.size);
   if (!Number.isFinite(size) || size <= 0) return { ok: false, error: "Fichier vidéo manquant." };
   if (size > SHOWCASE_MAX_BYTES) return { ok: false, error: "Vidéo trop lourde (25 Mo maximum)." };
   const handle = post.handle ?? cleanHandle(b.handle);
-  return { ok: true, value: { post_url: post.url, platform: post.platform, handle, prompt_location: b.prompt_location as PromptLocation, type: b.type as ShowcaseType, size, prompt_text: cleanPromptText(b.prompt_text) } };
+  return { ok: true, value: { post_url: post.url, platform: post.platform, handle, prompt_location: promptLocation, type: b.type as ShowcaseType, size, prompt_text: cleanPromptText(b.prompt_text) } };
 }
 
 export const pendingKey = (id: string, type: ShowcaseType) => `showcase/pending/${id}.${SHOWCASE_TYPES[type]}`;
