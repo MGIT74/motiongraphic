@@ -87,7 +87,7 @@ export default function ProjectsMenu({
           }
           setOpen(!open);
         }}
-        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-line px-3 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-ink"
+        className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-line px-3 text-xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-ink"
         aria-expanded={open}
         aria-haspopup="dialog"
       >
