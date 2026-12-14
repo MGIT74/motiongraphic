@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Application Mac (Electron, CommonJS) : projet séparé avec sa propre vérification.
+    "desktop/**",
   ]),
 ]);
 

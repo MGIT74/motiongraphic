@@ -1,0 +1,74 @@
+name: Application Mac (Intel)
+
+# Construit MotionGraphic Studio pour Mac Intel (x64), non signé (prototype).
+# - Pull request touchant desktop/ : construit et joint le .dmg aux artefacts du workflow.
+# - Push sur main (desktop/) ou bouton « Run workflow » : publie aussi une pré-version GitHub
+#   « desktop-v<version> » avec le .dmg et le .zip à télécharger.
+
+on:
+  pull_request:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop-mac.yml"
+  push:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop-mac.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mac-intel:
+    # Mac Intel natif (les runners Apple Silicon sont souvent saturés).
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Installer
+        run: npm ci
+      - name: Vérifier la syntaxe
+        run: npm run check
+      - name: Construire (.dmg + .zip, Intel x64)
+        run: npm run dist:mac-intel
+      - name: Vérifier l'architecture (doit être x86_64)
+        run: |
+          BIN="dist/mac/MotionGraphic Studio.app/Contents/MacOS/MotionGraphic Studio"
+          lipo -archs "$BIN"
+          lipo -archs "$BIN" | grep -qx "x86_64"
+          ls -lh dist/*.dmg dist/*.zip
+      - name: Joindre aux artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MotionGraphic-Studio-mac-intel
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publier la pré-version
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="desktop-v${VERSION}"
+          NOTES="Prototype Mac Intel (non signé). Premier lancement : clic droit sur l'application → Ouvrir."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.dmg dist/*.zip --clobber
+          else
+            gh release create "$TAG" dist/*.dmg dist/*.zip --prerelease --target "$GITHUB_SHA" \
+              --title "MotionGraphic Studio ${VERSION} — Mac Intel (prototype)" --notes "$NOTES"
+          fi
