@@ -19,24 +19,44 @@
     "appId": "si.motiongraphic.studio",
     "productName": "MotionGraphic Studio",
     "copyright": "© MotionGraphic",
-    "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["src/**/*", "package.json"],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
     "mac": {
       "category": "public.app-category.video",
       "icon": "build/icon.png",
       "target": [
-        { "target": "dmg", "arch": ["x64"] },
-        { "target": "zip", "arch": ["x64"] }
+        {
+          "target": "dmg",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
       "identity": null,
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
-      "minimumSystemVersion": "12.0"
-    },
-    "dmg": {
-      "title": "MotionGraphic Studio",
+      "minimumSystemVersion": "12.0",
       "artifactName": "MotionGraphic-Studio-${version}-mac-intel.${ext}"
     },
-    "zip": { "artifactName": "MotionGraphic-Studio-${version}-mac-intel.${ext}" }
+    "dmg": {
+      "title": "MotionGraphic Studio"
+    },
+    "publish": null
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MGIT74/motiongraphic.git"
   }
 }
