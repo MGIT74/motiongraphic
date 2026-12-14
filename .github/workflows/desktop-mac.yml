@@ -22,7 +22,8 @@ permissions:
 
 jobs:
   mac-intel:
-    runs-on: macos-latest
+    # Mac Intel natif (les runners Apple Silicon sont souvent saturés).
+    runs-on: macos-15-intel
     timeout-minutes: 30
     defaults:
       run:
