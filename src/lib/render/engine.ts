@@ -11,7 +11,7 @@ import { projectSfxEvents, sfxPath } from "@/lib/studio/sfx";
 import type { SfxKey } from "@/lib/studio/custom-animation";
 import { adminSupabase, loadStoredProject } from "./server-projects";
 import { signRenderToken } from "./token";
-import { projectDuration } from "@/lib/studio/project-model";
+import { projectAudioTracks, projectDuration } from "@/lib/studio/project-model";
 import { downloadMedia, signedMediaUrls } from "@/lib/media/server";
 import { invokeRenderLambda, lambdaEnabled, type RenderTask } from "./lambda";
 import { exportLimitMessage, exportTooLong, normalizeExportOptions, planChunks, resolutionScale, type ExportOptions } from "./limits";
@@ -864,7 +864,7 @@ export interface AudioSources {
 function localAudioSources(dir: string, jobId: string): AudioSources {
   return {
     music: async (asset) => {
-      const file = path.join(dir, `${jobId}-audio`);
+      const file = path.join(dir, `${jobId}-audio-${asset.id}`);
       return downloadMedia(asset.storagePath, file).then(() => file, () => null);
     },
     sfx: (sound) => {
@@ -881,28 +881,29 @@ export async function prepareAudio(project: import("@/lib/studio/project-model")
   const labels: string[] = [];
   let index = 1; // entrée 0 = images
 
-  // Musique du projet.
-  const audio = project.audio;
-  const asset = audio ? project.media.find((m) => m.id === audio.assetId && m.kind === "audio") : undefined;
-  if (audio && !audio.muted && asset) {
-    const file = await sources.music(asset); // indisponible : sans musique
-    if (file) {
-      const total = projectDuration(project);
-      const span = Math.max(0.1, total - audio.start);
-      const available = asset.duration ? Math.max(0.1, asset.duration - audio.trimStart) : span;
-      const len = Math.min(span, available, audio.length ?? Infinity);
-      const fadeOut = Math.min(audio.fadeOut, len);
-      const delayMs = Math.round(audio.start * 1000);
-      inputs.push("-ss", audio.trimStart.toFixed(3), "-i", file);
-      chains.push(
-        `[${index}:a]atrim=0:${len.toFixed(3)},asetpts=N/SR/TB` +
-          (audio.fadeIn > 0 ? `,afade=t=in:st=0:d=${audio.fadeIn.toFixed(3)}` : "") +
-          (fadeOut > 0 ? `,afade=t=out:st=${Math.max(0, len - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}` : "") +
-          `,volume=${audio.volume.toFixed(3)},adelay=${delayMs}|${delayMs}[m]`
-      );
-      labels.push("[m]");
-      index += 1;
-    }
+  // Pistes audio : la musique du projet, puis les pistes en plus (voix off, ambiance…).
+  const total = projectDuration(project);
+  for (const track of projectAudioTracks(project)) {
+    const audio = track.audio;
+    const asset = project.media.find((m) => m.id === audio.assetId && m.kind === "audio");
+    if (audio.muted || !asset || audio.start >= total) continue;
+    const file = await sources.music(asset); // indisponible : piste ignorée
+    if (!file) continue;
+    const span = Math.max(0.1, total - audio.start);
+    const available = asset.duration ? Math.max(0.1, asset.duration - audio.trimStart) : span;
+    const len = Math.min(span, available, audio.length ?? Infinity);
+    const fadeOut = Math.min(audio.fadeOut, len);
+    const delayMs = Math.round(audio.start * 1000);
+    const label = `[m${index}]`;
+    inputs.push("-ss", audio.trimStart.toFixed(3), "-i", file);
+    chains.push(
+      `[${index}:a]aformat=sample_rates=44100:channel_layouts=stereo,atrim=0:${len.toFixed(3)},asetpts=N/SR/TB` +
+        (audio.fadeIn > 0 ? `,afade=t=in:st=0:d=${audio.fadeIn.toFixed(3)}` : "") +
+        (fadeOut > 0 ? `,afade=t=out:st=${Math.max(0, len - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}` : "") +
+        `,volume=${audio.volume.toFixed(3)},adelay=${delayMs}|${delayMs}${label}`
+    );
+    labels.push(label);
+    index += 1;
   }
 
   // Sons des animations (un « ding » par notification…) : un fichier par son, dupliqué à chaque instant.

@@ -57,6 +57,7 @@ dans la PR (« touche aussi : … »).
 
 ## 3. En cours
 
+- [Claude] `feat/pistes-audio-multiples` — **réalisé** : plusieurs pistes audio. Contrat `StudioProject` étendu (rétrocompatible) : `audio` reste la musique (clé « main »), nouveau `audioTracks?: ExtraAudioTrack[]` (même forme que `ProjectAudio` + `id`, 8 pistes au total). Helpers `projectAudioTracks`, `setAudioTrack`, `addAudioTrack`. Export : toutes les pistes mixées (`prepareAudio`), aucun changement de `render-lambda/`. MCP `set_audio` : paramètre `track` (« main », « new » ou id).
 - [Claude] `feat/transitions-douces` — **réalisé** : transitions de scène où les deux scènes s'animent (sortante + entrante), flou proportionnel à la scène (cqw), 4 nouveaux types `morph`, `blur`, `whip`, `zoom-through` (contrat `SceneTransitionType` étendu, rétrocompatible).
 - [OpenCode] `feat/template-lab-studio-pipeline` (PR #31) — **réalisé** : capacités timeline/MP4 calculées (contrat `__MGS_TIMELINE__ = { duration, outAt, renderAt(time, params) }`), runtime sandbox déterministe (SEEK/FRAME_READY, sessions, CSP, quotas, neutralisation réseau/eval/img), catalogue Studio unifié (`/studio` + `/render` relisent le store à chaque requête), starter codes (libre + renderAt), tests `test:security` (12 contrôles), `test:export` (MP4 réel 16:9/9:16/1:1), contrôle CI des templates sandbox via /dev/template-check.
 

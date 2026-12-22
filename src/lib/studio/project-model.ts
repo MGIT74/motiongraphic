@@ -286,8 +286,10 @@ export interface StudioProject {
   brand?: BrandKit;
   /** Bibliothèque de médias importés (images, vidéos, audio) du projet. */
   media: MediaAsset[];
-  /** Musique de la vidéo (optionnelle). */
+  /** Musique de la vidéo (optionnelle) : piste audio principale. */
   audio?: ProjectAudio;
+  /** Pistes audio supplémentaires (voix off, ambiance, bruitages…), mixées avec la musique. */
+  audioTracks?: ExtraAudioTrack[];
   createdAt: string;
   updatedAt: string;
 }
@@ -508,6 +510,10 @@ export function validateProject(input: unknown): StudioProject | null {
       ...(sanitizeBrand(raw.brand) ? { brand: sanitizeBrand(raw.brand) as BrandKit } : {}),
       media: sanitizeMediaList(raw.media),
       ...(sanitizeAudio(raw.audio) ? { audio: sanitizeAudio(raw.audio) as ProjectAudio } : {}),
+      ...(() => {
+        const tracks = sanitizeAudioTracks(raw.audioTracks);
+        return tracks.length ? { audioTracks: tracks } : {};
+      })(),
       createdAt: typeof raw.createdAt === "string" ? raw.createdAt : new Date().toISOString(),
       updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(),
     };
@@ -585,6 +591,76 @@ export function sanitizeAudio(input: unknown): ProjectAudio | null {
       const words = sanitizeWords(a.words);
       return words.length ? { words } : {};
     })(),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Pistes audio multiples : la musique (« main ») + des pistes en plus  */
+/* ------------------------------------------------------------------ */
+
+/** Clé de la piste principale (la musique, `project.audio`). */
+export const MAIN_AUDIO_TRACK = "main";
+/** Nombre maximal de pistes audio (musique comprise). */
+export const MAX_AUDIO_TRACKS = 8;
+
+/** Piste audio supplémentaire : mêmes réglages que la musique, avec un identifiant. */
+export interface ExtraAudioTrack extends ProjectAudio {
+  id: string;
+}
+
+/** Une piste audio du projet, quelle qu'elle soit (clé « main » ou identifiant). */
+export interface AudioTrackRef {
+  key: string;
+  audio: ProjectAudio;
+}
+
+export function sanitizeAudioTracks(input: unknown): ExtraAudioTrack[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const out: ExtraAudioTrack[] = [];
+  for (const raw of input.slice(0, MAX_AUDIO_TRACKS - 1)) {
+    const audio = sanitizeAudio(raw);
+    const id = (raw as { id?: unknown })?.id;
+    if (!audio || typeof id !== "string" || !/^[A-Za-z0-9_-]{4,64}$/.test(id) || id === MAIN_AUDIO_TRACK || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, ...audio });
+  }
+  return out;
+}
+
+/** Toutes les pistes audio, la musique en premier. */
+export function projectAudioTracks(project: StudioProject): AudioTrackRef[] {
+  const tracks: AudioTrackRef[] = [];
+  if (project.audio) tracks.push({ key: MAIN_AUDIO_TRACK, audio: project.audio });
+  for (const t of project.audioTracks ?? []) {
+    const { id, ...audio } = t;
+    tracks.push({ key: id, audio });
+  }
+  return tracks;
+}
+
+/** Remplace (ou retire avec null) une piste audio, musique comprise. */
+export function setAudioTrack(project: StudioProject, key: string, audio: ProjectAudio | null): StudioProject {
+  if (key === MAIN_AUDIO_TRACK) return setProjectAudio(project, audio);
+  const list = project.audioTracks ?? [];
+  const next = audio ? list.map((t) => (t.id === key ? { ...audio, id: key } : t)) : list.filter((t) => t.id !== key);
+  const out: StudioProject = { ...project, updatedAt: new Date().toISOString() };
+  if (next.length) out.audioTracks = next;
+  else delete out.audioTracks;
+  return out;
+}
+
+/**
+ * Ajoute une piste audio : devient la musique s'il n'y en a pas encore, sinon une piste en plus.
+ * Renvoie le projet inchangé et `key: null` si le nombre maximal de pistes est atteint.
+ */
+export function addAudioTrack(project: StudioProject, audio: ProjectAudio): { project: StudioProject; key: string | null } {
+  if (!project.audio) return { project: setProjectAudio(project, audio), key: MAIN_AUDIO_TRACK };
+  if (projectAudioTracks(project).length >= MAX_AUDIO_TRACKS) return { project, key: null };
+  const id = `trk_${uid().replace(/[^A-Za-z0-9_-]/g, "").slice(0, 12)}`;
+  return {
+    project: { ...project, updatedAt: new Date().toISOString(), audioTracks: [...(project.audioTracks ?? []), { ...audio, id }] },
+    key: id,
   };
 }
 

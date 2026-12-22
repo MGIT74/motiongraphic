@@ -5,7 +5,7 @@ import { effectiveTiming, expandParts, partDisplayLabel } from "@/lib/studio/cus
 import { useCallback, useMemo, useRef, useState, type DragEvent, type PointerEvent, type WheelEvent } from "react";
 import { AudioLines, Eye, EyeOff, Film, Image as ImageIcon, Magnet, Minus, Plus, Sparkles } from "lucide-react";
 import type { ProjectAudio, StudioElement, StudioProject } from "@/lib/studio/project-model";
-import { audioClipLength, audioWordsOnTimeline, customLayerFxSource, roundToFrame, sceneOffsets } from "@/lib/studio/project-model";
+import { MAIN_AUDIO_TRACK, audioClipLength, audioWordsOnTimeline, customLayerFxSource, projectAudioTracks, roundToFrame, sceneOffsets } from "@/lib/studio/project-model";
 import { TEMPLATE_DRAG_TYPE } from "./TemplateLibrary";
 import { LiveTime, type TimeStore } from "@/lib/studio/clock";
 
@@ -95,6 +95,11 @@ function blockCues(
  * de début et de fin, info-bulle début/durée, zoom (boutons ou Ctrl + molette),
  * dépôt d'un template de la bibliothèque à l'instant visé.
  */
+/** Empêche la sélection de texte pendant un glissement. */
+function lockTextSelection(on: boolean) {
+  document.body.style.userSelect = on ? "none" : "";
+}
+
 export default function StudioTimeline({
   project,
   time,
@@ -130,10 +135,10 @@ export default function StudioTimeline({
   onDeleteElement: (elementId: string) => void;
   /** Affiche/masque des calques (œil). */
   onToggleHidden?: (elementIds: string[], hidden: boolean) => void;
-  /** Coupe/rétablit la piste audio. */
-  onToggleAudioMuted?: () => void;
-  /** Déplace / rogne le bloc audio (début, décalage dans le fichier, durée). */
-  onChangeAudio?: (patch: Partial<ProjectAudio>, gesture: number) => void;
+  /** Coupe/rétablit une piste audio (`key` : « main » pour la musique, sinon l'identifiant de la piste). */
+  onToggleAudioMuted?: (key: string) => void;
+  /** Déplace / rogne le bloc d'une piste audio (début, décalage dans le fichier, durée). */
+  onChangeAudio?: (key: string, patch: Partial<ProjectAudio>, gesture: number) => void;
   /** Glisser la ligne de séparation de scène : change la durée de la scène qui la précède. */
   onChangeSceneDuration?: (sceneIndex: number, duration: number) => void;
   /** Bouton « fx » d'un bloc : ouvre le tiroir des styles pour cet élément. */
@@ -149,7 +154,13 @@ export default function StudioTimeline({
   // Mobile : pistes un peu plus basses pour que tout tienne sans défilement vertical.
   const LANE_PX = compact ? 40 : 48;
   const [snapOn, setSnapOn] = useState(true);
-  const audioWords = audioWordsOnTimeline(project.audio, project.media.find((m) => m.id === project.audio?.assetId)?.duration, duration);
+  // Pistes audio (musique + pistes en plus) et leurs mots de voix off.
+  const audioTracks = useMemo(() => projectAudioTracks(project), [project]);
+  const trackWords = useMemo(
+    () => audioTracks.map((t) => audioWordsOnTimeline(t.audio, project.media.find((m) => m.id === t.audio.assetId)?.duration, duration)),
+    [audioTracks, project.media, duration]
+  );
+  const audioWords = useMemo(() => trackWords.flat().sort((a, b) => a.t - b.t), [trackWords]);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
 
@@ -175,7 +186,10 @@ export default function StudioTimeline({
   const motionTop = compact ? 38 : 44; // sous la règle (32px) + marge
   const mediaTop = motionTop + motionPx + 8;
   const audioTop = mediaTop + mediaPx + 8;
-  const totalPx = audioTop + 60;
+  const AUDIO_ROW = compact ? 44 : 52;
+  const audioRows = Math.max(1, audioTracks.length);
+  const audioPx = audioRows * AUDIO_ROW + 8;
+  const totalPx = audioTop + audioPx;
   const trackRef = useRef<HTMLDivElement | null>(null);
   const gestureRef = useRef(0);
   const width = Math.max(duration + 2, 8) * pxPerSec;
@@ -194,8 +208,8 @@ export default function StudioTimeline({
   const scrub = (clientX: number) => onSeek(roundToFrame(timeFromEvent(clientX)));
 
   /** Glisser le bloc audio : déplacer, rogner le début ou la fin. */
-  const onAudioDown = (mode: "move" | "trim-start" | "trim-end", e: PointerEvent) => {
-    const audio = project.audio;
+  const onAudioDown = (key: string, mode: "move" | "trim-start" | "trim-end", e: PointerEvent) => {
+    const audio = audioTracks.find((t) => t.key === key)?.audio;
     if (!audio || !onChangeAudio || e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
@@ -204,22 +218,22 @@ export default function StudioTimeline({
     const len0 = audioClipLength(audio, assetDur, duration);
     const startX = e.clientX;
     const gesture = ++gestureRef.current;
-    document.body.style.userSelect = "none";
+    lockTextSelection(true);
     const onMove = (ev: globalThis.PointerEvent) => {
       const delta = (ev.clientX - startX) / pxPerSec;
       if (mode === "move") {
         const start = Math.max(0, Math.min(duration - 0.5, audio.start + delta));
-        onChangeAudio({ start: roundToFrame(start) }, gesture);
+        onChangeAudio(key, { start: roundToFrame(start) }, gesture);
       } else if (mode === "trim-end") {
         const max = assetDur !== undefined ? assetDur - audio.trimStart : 3600;
-        onChangeAudio({ length: roundToFrame(Math.max(0.5, Math.min(max, len0 + delta))) }, gesture);
+        onChangeAudio(key, { length: roundToFrame(Math.max(0.5, Math.min(max, len0 + delta))) }, gesture);
       } else {
         const d = Math.max(-Math.min(audio.start, audio.trimStart), Math.min(len0 - 0.5, delta));
-        onChangeAudio({ start: roundToFrame(audio.start + d), trimStart: roundToFrame(audio.trimStart + d), length: roundToFrame(len0 - d) }, gesture);
+        onChangeAudio(key, { start: roundToFrame(audio.start + d), trimStart: roundToFrame(audio.trimStart + d), length: roundToFrame(len0 - d) }, gesture);
       }
     };
     const onUp = () => {
-      document.body.style.userSelect = "";
+      lockTextSelection(false);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
@@ -592,7 +606,7 @@ export default function StudioTimeline({
   const lanes = [
     { id: "motion", label: "Motion", icon: Film, height: motionPx + 12 },
     { id: "media", label: "Médias", icon: ImageIcon, height: mediaPx + 12 },
-    { id: "audio", label: "Audio", icon: AudioLines, height: 60 },
+    { id: "audio", label: "Audio", icon: AudioLines, height: audioPx },
   ];
 
   return (
@@ -645,10 +659,25 @@ export default function StudioTimeline({
               return (
                 <div key={lane.id} className="border-b border-line/50" style={{ height: lane.height }} title={lane.label}>
                   {isAudio ? (
-                    <div className={`flex h-full items-center gap-2 ${compact ? "justify-center px-0" : "px-3"}`}>
-                      <lane.icon className={`h-3.5 w-3.5 ${project.audio?.muted ? "text-muted/40" : "text-muted"}`} aria-hidden="true" />
-                      <span className={compact ? "sr-only" : `flex-1 text-[11px] font-medium ${project.audio?.muted ? "text-ink/40 line-through" : "text-ink/80"}`}>{lane.label}</span>
-                      {eye(!!project.audio?.muted, !!project.audio && !!onToggleAudioMuted, () => onToggleAudioMuted?.(), "la musique")}
+                    <div className="pt-1">
+                      {audioTracks.length === 0 ? (
+                        <div className={`flex items-center gap-2 ${compact ? "justify-center px-0" : "px-3"}`} style={{ height: AUDIO_ROW }}>
+                          <lane.icon className="h-3.5 w-3.5 text-muted/40" aria-hidden="true" />
+                          <span className={compact ? "sr-only" : "flex-1 text-[11px] font-medium text-ink/80"}>{lane.label}</span>
+                          {eye(false, false, () => undefined, "la musique")}
+                        </div>
+                      ) : (
+                        audioTracks.map((t, row) => {
+                          const name = t.key === MAIN_AUDIO_TRACK ? "Musique" : `Piste ${row + 1}`;
+                          return (
+                            <div key={t.key} className={`flex items-center gap-1 ${compact ? "justify-center px-0" : "px-2"}`} style={{ height: AUDIO_ROW }} title={name}>
+                              {row === 0 ? <lane.icon className={`h-3.5 w-3.5 shrink-0 ${t.audio.muted ? "text-muted/40" : "text-muted"}`} aria-hidden="true" /> : <span className="w-3.5 shrink-0" />}
+                              <span className={compact ? "sr-only" : `flex-1 truncate text-[11px] font-medium ${t.audio.muted ? "text-ink/40 line-through" : "text-ink/80"}`}>{name}</span>
+                              {eye(!!t.audio.muted, !!onToggleAudioMuted, () => onToggleAudioMuted?.(t.key), name.toLowerCase())}
+                            </div>
+                          );
+                        })
+                      )}
                     </div>
                   ) : (
                     <>
@@ -746,50 +775,54 @@ export default function StudioTimeline({
               ) : null}
             </div>
 
-            {/* Piste Audio : musique du projet */}
-            <div className="pointer-events-none text-muted/40" style={{ position: "absolute", top: audioTop, height: 56, left: 0, right: 0 }}>
-              {project.audio ? (() => {
-                const audio = project.audio;
-                const asset = project.media.find((m) => m.id === audio.assetId);
-                const length = audioClipLength(audio, asset?.duration, duration);
-                return (
-                  <span
-                    onPointerDown={(e) => onAudioDown("move", e)}
-                    className={`pointer-events-auto absolute flex cursor-grab touch-none select-none items-center gap-1.5 overflow-hidden rounded-lg border-2 border-emerald-500/40 bg-emerald-500/10 px-3 text-[10px] font-semibold text-emerald-200 active:cursor-grabbing ${audio.muted ? "opacity-40" : ""}`}
-                    style={{ left: audio.start * pxPerSec, width: length * pxPerSec, top: 6, height: 44 }}
-                    title={`${asset?.name ?? "Musique"} — glisser pour déplacer, bords pour raccourcir`}
-                  >
+            {/* Pistes audio : la musique puis les pistes en plus, une ligne chacune */}
+            <div className="pointer-events-none text-muted/40" style={{ position: "absolute", top: audioTop, height: audioPx, left: 0, right: 0 }}>
+              {audioTracks.length === 0 ? (
+                <span className="absolute left-2 font-mono text-[9px]" style={{ top: 4 + AUDIO_ROW / 2, transform: "translateY(-50%)" }}>
+                  Musique et voix off : onglet Médias
+                </span>
+              ) : (
+                audioTracks.map((t, row) => {
+                  const audio = t.audio;
+                  const asset = project.media.find((m) => m.id === audio.assetId);
+                  const length = audioClipLength(audio, asset?.duration, duration);
+                  const words = trackWords[row] ?? [];
+                  const isMain = t.key === MAIN_AUDIO_TRACK;
+                  const tone = isMain
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+                    : "border-sky-500/40 bg-sky-500/10 text-sky-200";
+                  const handle = isMain ? "bg-emerald-400/40 hover:bg-emerald-400/70" : "bg-sky-400/40 hover:bg-sky-400/70";
+                  return (
                     <span
-                      onPointerDown={(e) => onAudioDown("trim-start", e)}
-                      className="absolute inset-y-0 left-0 w-2.5 cursor-ew-resize bg-emerald-400/40 hover:bg-emerald-400/70"
-                      aria-label="Raccourcir le début"
-                    />
-                    ♪ <span className="truncate">{asset?.name ?? "Musique"}</span>
-                    {/* Mots de la voix off (repères d'aimantation) */}
-                    {audioWords.map((w, i) => {
-                      const x = (w.t - audio.start) * pxPerSec;
-                      const next = audioWords[i + 1];
-                      const room = next ? (next.t - w.t) * pxPerSec : 80;
-                      return (
-                        <span key={i} className="pointer-events-none absolute bottom-0 h-[18px]" style={{ left: x }} data-word>
-                          <span className="absolute bottom-0 left-0 h-full w-px bg-emerald-300/50" />
-                          {room > 22 ? (
-                            <span className="absolute bottom-0.5 left-1 truncate font-mono text-[8px] font-normal normal-case text-emerald-100/70" style={{ maxWidth: room - 6 }}>
-                              {w.w}
-                            </span>
-                          ) : null}
-                        </span>
-                      );
-                    })}
-                    <span
-                      onPointerDown={(e) => onAudioDown("trim-end", e)}
-                      className="absolute inset-y-0 right-0 w-2.5 cursor-ew-resize bg-emerald-400/40 hover:bg-emerald-400/70"
-                      aria-label="Raccourcir la fin"
-                    />
-                  </span>
-                );
-              })() : (
-                <span className="absolute left-2 top-1/2 -translate-y-1/2 font-mono text-[9px]">Musique : onglet Médias</span>
+                      key={t.key}
+                      onPointerDown={(e) => onAudioDown(t.key, "move", e)}
+                      className={`pointer-events-auto absolute flex cursor-grab touch-none select-none items-center gap-1.5 overflow-hidden rounded-lg border-2 px-3 text-[10px] font-semibold active:cursor-grabbing ${tone} ${audio.muted ? "opacity-40" : ""}`}
+                      style={{ left: audio.start * pxPerSec, width: length * pxPerSec, top: 4 + row * AUDIO_ROW + 2, height: AUDIO_ROW - 8 }}
+                      title={`${asset?.name ?? "Audio"} — glisser pour déplacer, bords pour raccourcir`}
+                      data-audio-track={t.key}
+                    >
+                      <span onPointerDown={(e) => onAudioDown(t.key, "trim-start", e)} className={`absolute inset-y-0 left-0 w-2.5 cursor-ew-resize ${handle}`} aria-label="Raccourcir le début" />
+                      ♪ <span className="truncate">{asset?.name ?? "Audio"}</span>
+                      {/* Mots de la voix off (repères d'aimantation) */}
+                      {words.map((w, i) => {
+                        const x = (w.t - audio.start) * pxPerSec;
+                        const next = words[i + 1];
+                        const room = next ? (next.t - w.t) * pxPerSec : 80;
+                        return (
+                          <span key={i} className="pointer-events-none absolute bottom-0 h-[18px]" style={{ left: x }} data-word>
+                            <span className="absolute bottom-0 left-0 h-full w-px bg-current opacity-40" />
+                            {room > 22 ? (
+                              <span className="absolute bottom-0.5 left-1 truncate font-mono text-[8px] font-normal normal-case opacity-70" style={{ maxWidth: room - 6 }}>
+                                {w.w}
+                              </span>
+                            ) : null}
+                          </span>
+                        );
+                      })}
+                      <span onPointerDown={(e) => onAudioDown(t.key, "trim-end", e)} className={`absolute inset-y-0 right-0 w-2.5 cursor-ew-resize ${handle}`} aria-label="Raccourcir la fin" />
+                    </span>
+                  );
+                })
               )}
             </div>
 
