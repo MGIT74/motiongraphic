@@ -15,7 +15,9 @@ import {
   brandedConfig,
   insertMediaElement,
   makeMediaElement,
-  setProjectAudio,
+  setAudioTrack,
+  addAudioTrack,
+  projectAudioTracks,
   formatOf,
   moveElementLayer,
   setProjectFormat,
@@ -574,7 +576,14 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
     setSelectedElementId(element.id);
   };
 
-  const setAudio = (audio: ProjectAudio | null) => commit(setProjectAudio(project, audio), "audio", "audio");
+  /** Pistes audio : la musique (« main ») et les pistes en plus. */
+  const changeAudioTrack = (key: string, audio: ProjectAudio | null) => commit(setAudioTrack(project, key, audio), "audio", `audio:${key}`);
+  const addAudioTrackFor = (assetId: string): boolean => {
+    const { project: next, key } = addAudioTrack(project, { assetId, volume: 0.8, start: 0, trimStart: 0, fadeIn: 0.5, fadeOut: 1.5 });
+    if (!key) return false;
+    commit(next, "add-audio-track");
+    return true;
+  };
 
   const moveLayer = (elementId: string, target: "up" | "down" | "front" | "back" | number) => {
     const located = computeSelection(project, elementId);
@@ -698,7 +707,8 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
         addMediaToScene(asset);
         if (variant === "sheet") setSheet(null);
       }}
-      onSetAudio={setAudio}
+      onAddAudioTrack={addAudioTrackFor}
+      onChangeAudioTrack={changeAudioTrack}
       onUpdateSceneTransition={updateSceneTransition}
       onDuplicateScene={duplicateSceneAt}
       variant={variant}
@@ -825,13 +835,15 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
           "motion-blur"
         );
       }}
-      onChangeAudio={(patch, gesture) => {
-        if (!project.audio) return;
-        commit(setProjectAudio(project, { ...project.audio, ...patch }), "audio-clip", `audio-clip:${gesture}`);
+      onChangeAudio={(key, patch, gesture) => {
+        const track = projectAudioTracks(project).find((t) => t.key === key);
+        if (!track) return;
+        commit(setAudioTrack(project, key, { ...track.audio, ...patch }), "audio-clip", `audio-clip:${key}:${gesture}`);
       }}
-      onToggleAudioMuted={() => {
-        if (!project.audio) return;
-        commit(setProjectAudio(project, { ...project.audio, muted: project.audio.muted ? undefined : true }), "audio-muted");
+      onToggleAudioMuted={(key) => {
+        const track = projectAudioTracks(project).find((t) => t.key === key);
+        if (!track) return;
+        commit(setAudioTrack(project, key, { ...track.audio, muted: track.audio.muted ? undefined : true }), "audio-muted");
       }}
       onDropTemplate={(templateKey, at) => addElementAt(templateKey, at)}
       compact={compact}
@@ -891,7 +903,23 @@ function StudioAppInner({ customTemplates = [] }: StudioAppProps) {
 
       <MediaRuntimeContext.Provider value={{ urls: mediaUrls, deterministic: false, playing, lite }}>
       <LiveTime store={clock.store}>{(liveTime) => <SfxPlayer events={sfxEvents} time={liveTime} playing={playing} />}</LiveTime>
-      <LiveTime store={clock.store}>{(liveTime) => <AudioTrack audio={project.audio} url={project.audio ? mediaUrls[project.audio.assetId] : undefined} time={liveTime} playing={playing} projectDuration={duration} assetDuration={project.audio ? project.media.find((m) => m.id === project.audio?.assetId)?.duration : undefined} />}</LiveTime>
+      <LiveTime store={clock.store}>
+        {(liveTime) => (
+          <>
+            {projectAudioTracks(project).map((t) => (
+              <AudioTrack
+                key={t.key}
+                audio={t.audio}
+                url={mediaUrls[t.audio.assetId]}
+                time={liveTime}
+                playing={playing}
+                projectDuration={duration}
+                assetDuration={project.media.find((m) => m.id === t.audio.assetId)?.duration}
+              />
+            ))}
+          </>
+        )}
+      </LiveTime>
       {compact ? (
         <>
           <div className="flex min-h-0 flex-1 flex-col">

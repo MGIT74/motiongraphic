@@ -4,8 +4,8 @@ import { friendlyError } from "@/lib/studio/errors";
 import { useToasts } from "./Toasts";
 
 import { useState } from "react";
-import { Film, Image as ImageIcon, Loader2, Music, Plus, Upload, X } from "lucide-react";
-import type { MediaAsset, ProjectAudio, StudioProject } from "@/lib/studio/project-model";
+import { Film, Image as ImageIcon, Loader2, Music, Plus, Upload, VolumeX, X } from "lucide-react";
+import { MAIN_AUDIO_TRACK, MAX_AUDIO_TRACKS, projectAudioTracks, type MediaAsset, type ProjectAudio, type StudioProject } from "@/lib/studio/project-model";
 
 /** Envoi d'un fichier : URL signée → envoi direct au stockage → finalisation serveur. */
 export async function uploadMediaFile(projectId: string, file: File): Promise<MediaAsset> {
@@ -44,13 +44,17 @@ export default function MediaPanel({
   urls,
   onAddAsset,
   onAddToScene,
-  onSetAudio,
+  onAddAudioTrack,
+  onChangeAudioTrack,
 }: {
   project: StudioProject;
   urls: Record<string, string>;
   onAddAsset: (asset: MediaAsset) => void;
   onAddToScene: (asset: MediaAsset) => void;
-  onSetAudio: (audio: ProjectAudio | null) => void;
+  /** Ajoute une piste audio avec ce fichier (musique s'il n'y en a pas). `false` : nombre maximal atteint. */
+  onAddAudioTrack: (assetId: string) => boolean;
+  /** Modifie (ou retire avec null) une piste audio. */
+  onChangeAudioTrack: (key: string, audio: ProjectAudio | null) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -74,7 +78,8 @@ export default function MediaPanel({
 
   const visual = project.media.filter((m) => m.kind !== "audio");
   const audios = project.media.filter((m) => m.kind === "audio");
-  const music = project.audio;
+  const tracks = projectAudioTracks(project);
+  const full = tracks.length >= MAX_AUDIO_TRACKS;
 
   return (
     <div className="flex flex-col gap-3">
@@ -141,57 +146,90 @@ export default function MediaPanel({
       ) : null}
 
       <div>
-        <p className="mb-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-muted">Musique</p>
-        {audios.length === 0 ? <p className="px-1 text-[11px] text-muted/70">Importez un fichier audio (MP3, WAV, M4A…).</p> : null}
+        <p className="mb-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-muted">Fichiers audio</p>
+        {audios.length === 0 ? <p className="px-1 text-[11px] text-muted/70">Importez un fichier audio (MP3, WAV, M4A…) : musique, voix off, ambiance.</p> : null}
         <div className="flex flex-col gap-1.5">
           {audios.map((asset) => {
-            const active = music?.assetId === asset.id;
+            const uses = tracks.filter((t) => t.audio.assetId === asset.id).length;
             return (
-              <div key={asset.id} className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 ${active ? "border-accent/60 bg-accent/5" : "border-line bg-background"}`}>
+              <div key={asset.id} className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 ${uses ? "border-accent/40 bg-accent/5" : "border-line bg-background"}`}>
                 <Music className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
                 <span className="min-w-0 flex-1 truncate text-[11px] text-ink">{asset.name}</span>
                 <span className="font-mono text-[9px] text-muted">{formatDuration(asset.duration)}</span>
-                {active ? (
-                  <button type="button" onClick={() => onSetAudio(null)} className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-line text-muted hover:text-ink" aria-label="Retirer la musique">
-                    <X className="h-3 w-3" aria-hidden="true" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onSetAudio({ assetId: asset.id, volume: 0.8, start: 0, trimStart: 0, fadeIn: 0.5, fadeOut: 1.5 })}
-                    className="h-6 cursor-pointer rounded-md border border-line px-2 text-[10px] text-muted hover:border-accent/50 hover:text-ink"
-                  >
-                    Utiliser
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={full}
+                  onClick={() => {
+                    if (!onAddAudioTrack(asset.id)) toasts.error(new Error(`${MAX_AUDIO_TRACKS} pistes audio au maximum.`), "media");
+                  }}
+                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-line px-2 text-[10px] text-muted hover:border-accent/50 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+                  title={full ? `${MAX_AUDIO_TRACKS} pistes audio au maximum` : tracks.length ? "Ajouter sur une nouvelle piste" : "Utiliser comme musique"}
+                >
+                  <Plus className="h-3 w-3" aria-hidden="true" /> {tracks.length ? "Piste" : "Musique"}
+                </button>
               </div>
             );
           })}
         </div>
-        {music ? (
-          <div className="mt-2 grid grid-cols-2 gap-2">
-            {(
-              [
-                ["Volume", "volume", 0, 1, 0.05],
-                ["Début (s)", "start", 0, 600, 0.5],
-                ["Fondu entrée", "fadeIn", 0, 10, 0.5],
-                ["Fondu sortie", "fadeOut", 0, 10, 0.5],
-              ] as const
-            ).map(([label, key, min, max, step]) => (
-              <label key={key} className="flex flex-col gap-1">
-                <span className="text-[9px] font-medium uppercase tracking-wider text-muted">{label}</span>
-                <input
-                  type="number"
-                  min={min}
-                  max={max}
-                  step={step}
-                  value={music[key]}
-                  onChange={(e) => onSetAudio({ ...music, [key]: Math.max(min, Math.min(max, Number(e.target.value) || 0)) })}
-                  className="h-8 rounded-lg border border-line bg-background px-2 text-xs text-ink focus:border-accent/60 focus:outline-none"
-                  aria-label={`Musique : ${label}`}
-                />
-              </label>
-            ))}
+
+        {tracks.length > 0 ? (
+          <div className="mt-3">
+            <p className="mb-1.5 flex items-center justify-between px-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
+              <span>Pistes audio</span>
+              <span className="font-mono font-normal normal-case">
+                {tracks.length}/{MAX_AUDIO_TRACKS}
+              </span>
+            </p>
+            <div className="flex flex-col gap-2">
+              {tracks.map((t, i) => {
+                const asset = project.media.find((m) => m.id === t.audio.assetId);
+                const name = t.key === MAIN_AUDIO_TRACK ? "Musique" : `Piste ${i + 1}`;
+                const audio = t.audio;
+                return (
+                  <div key={t.key} className={`rounded-xl border p-2 ${t.key === MAIN_AUDIO_TRACK ? "border-emerald-500/30" : "border-sky-500/30"} ${audio.muted ? "opacity-60" : ""}`}>
+                    <div className="mb-2 flex items-center gap-2">
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${t.key === MAIN_AUDIO_TRACK ? "bg-emerald-400" : "bg-sky-400"}`} aria-hidden="true" />
+                      <span className="text-[11px] font-semibold text-ink">{name}</span>
+                      <span className="min-w-0 flex-1 truncate text-[10px] text-muted">{asset?.name ?? "Fichier introuvable"}</span>
+                      {audio.muted ? <VolumeX className="h-3 w-3 text-muted" aria-label="Piste coupée" /> : null}
+                      <button
+                        type="button"
+                        onClick={() => onChangeAudioTrack(t.key, null)}
+                        className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-line text-muted hover:text-ink"
+                        aria-label={`Retirer ${name.toLowerCase()}`}
+                        title={`Retirer ${name.toLowerCase()}`}
+                      >
+                        <X className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          ["Volume", "volume", 0, 1, 0.05],
+                          ["Début (s)", "start", 0, 600, 0.5],
+                          ["Fondu entrée", "fadeIn", 0, 10, 0.5],
+                          ["Fondu sortie", "fadeOut", 0, 10, 0.5],
+                        ] as const
+                      ).map(([label, key, min, max, step]) => (
+                        <label key={key} className="flex flex-col gap-1">
+                          <span className="text-[9px] font-medium uppercase tracking-wider text-muted">{label}</span>
+                          <input
+                            type="number"
+                            min={min}
+                            max={max}
+                            step={step}
+                            value={audio[key]}
+                            onChange={(e) => onChangeAudioTrack(t.key, { ...audio, [key]: Math.max(min, Math.min(max, Number(e.target.value) || 0)) })}
+                            className="h-8 rounded-lg border border-line bg-background px-2 text-xs text-ink focus:border-accent/60 focus:outline-none"
+                            aria-label={`${name} : ${label}`}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         ) : null}
       </div>

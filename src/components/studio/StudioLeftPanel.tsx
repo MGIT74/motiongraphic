@@ -43,7 +43,8 @@ export default function StudioLeftPanel({
   mediaUrls = {},
   onAddAsset,
   onAddMediaToScene,
-  onSetAudio,
+  onAddAudioTrack,
+  onChangeAudioTrack,
   onUpdateSceneTransition,
   onDuplicateScene,
   variant = "sidebar",
@@ -63,7 +64,10 @@ export default function StudioLeftPanel({
   mediaUrls?: Record<string, string>;
   onAddAsset?: (asset: MediaAsset) => void;
   onAddMediaToScene?: (asset: MediaAsset) => void;
-  onSetAudio?: (audio: ProjectAudio | null) => void;
+  /** Ajoute une piste audio avec ce fichier (musique s'il n'y en a pas). `false` : nombre maximal atteint. */
+  onAddAudioTrack?: (assetId: string) => boolean;
+  /** Modifie (ou retire avec null) une piste audio : « main » = musique, sinon l'identifiant de la piste. */
+  onChangeAudioTrack?: (key: string, audio: ProjectAudio | null) => void;
   onUpdateSceneTransition?: (index: number, transition: SceneTransition | null) => void;
   onDuplicateScene?: (index: number) => void;
   /** sidebar = colonne de gauche ; sheet = panneau glissant mobile (onglet imposé, sans barre d'onglets). */
@@ -223,7 +227,8 @@ export default function StudioLeftPanel({
             urls={mediaUrls}
             onAddAsset={(a) => onAddAsset?.(a)}
             onAddToScene={(a) => onAddMediaToScene?.(a)}
-            onSetAudio={(a) => onSetAudio?.(a)}
+            onAddAudioTrack={(id) => onAddAudioTrack?.(id) ?? false}
+            onChangeAudioTrack={(key, a) => onChangeAudioTrack?.(key, a)}
           />
         ) : (
           <BrandPanel project={project} onUpdateBrand={onUpdateBrand} onApplyBrand={onApplyBrand} />

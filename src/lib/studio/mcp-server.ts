@@ -26,7 +26,11 @@ import {
   MEDIA_MOTIONS,
   sanitizeAudio,
   sanitizeMediaOptions,
-  setProjectAudio,
+  addAudioTrack,
+  MAIN_AUDIO_TRACK,
+  MAX_AUDIO_TRACKS,
+  projectAudioTracks,
+  setAudioTrack,
   type MediaAsset,
   formatOf,
   makeDefaultProject,
@@ -1230,6 +1234,10 @@ export const MCP_PROJECT_TOOLS = [
       return JSON.stringify({
         media: project.media.map(assetSummary),
         audio: project.audio ? { ...project.audio } : null,
+        audio_tracks: projectAudioTracks(project).map((t) => {
+          const { words, ...rest } = t.audio;
+          return { track: t.key, ...rest, word_count: words?.length ?? 0 };
+        }),
       });
     },
   },
@@ -1328,12 +1336,14 @@ export const MCP_PROJECT_TOOLS = [
   },
   {
     name: "set_audio",
-    description: "Définit la musique de la vidéo (fichier audio de la bibliothèque) : volume 0-1, début dans la vidéo, décalage dans le fichier, fondus. asset_id = null retire la musique.",
+    description:
+      "Définit une piste audio de la vidéo (fichier audio de la bibliothèque) : volume 0-1, début dans la vidéo, décalage dans le fichier, fondus. Plusieurs pistes sont mixées (musique + voix off, ambiance…, 8 au maximum). track : « main » (défaut) = la musique, « new » = ajoute une piste, sinon l'identifiant d'une piste (voir list_media). asset_id = null retire la piste.",
     inputSchema: {
       type: "object",
       required: ["project_id"],
       properties: {
         project_id: { type: "string" },
+        track: { type: "string", description: "« main » (musique, défaut), « new » (nouvelle piste) ou identifiant d'une piste existante." },
         asset_id: { type: ["string", "null"] },
         volume: { type: "number" },
         start: { type: "number", description: "Début de la musique dans la vidéo (s)." },
@@ -1350,17 +1360,23 @@ export const MCP_PROJECT_TOOLS = [
     },
     run: async (input: McpInput) => {
       const { project, projectId, userId } = await needProject(input);
+      const tracks = projectAudioTracks(project);
+      const wanted = typeof input.track === "string" && input.track.trim() ? input.track.trim() : MAIN_AUDIO_TRACK;
+      const isNew = wanted === "new";
+      const existing = isNew ? undefined : tracks.find((t) => t.key === wanted);
+      if (!isNew && wanted !== MAIN_AUDIO_TRACK && !existing) throw new McpToolError("Piste audio introuvable (voir list_media).");
       if (input.asset_id === null) {
-        await persistProject(requireValid(setProjectAudio(project, null)), userId, project);
-        return JSON.stringify({ ok: true, audio: null });
+        if (isNew) throw new McpToolError("Indiquez la piste à retirer (track).");
+        await persistProject(requireValid(setAudioTrack(project, wanted, null)), userId, project);
+        return JSON.stringify({ ok: true, track: wanted, audio: null });
       }
-      const assetId = typeof input.asset_id === "string" ? input.asset_id : project.audio?.assetId;
+      const current = existing?.audio;
+      const assetId = typeof input.asset_id === "string" ? input.asset_id : current?.assetId;
       const asset = project.media.find((m) => m.id === assetId && m.kind === "audio");
       if (!asset) throw new McpToolError("Fichier audio introuvable dans le projet (voir list_media).");
-      const current = project.audio?.assetId === asset.id ? project.audio : undefined;
       const audio = sanitizeAudio({
         volume: 0.8, start: 0, trimStart: 0, fadeIn: 0.5, fadeOut: 1.5,
-        ...current,
+        ...(current?.assetId === asset.id ? current : {}),
         assetId: asset.id,
         ...(input.volume !== undefined ? { volume: input.volume } : {}),
         ...(input.start !== undefined ? { start: input.start } : {}),
@@ -1370,9 +1386,19 @@ export const MCP_PROJECT_TOOLS = [
         ...(input.words !== undefined ? { words: input.words } : {}),
       });
       if (!audio) throw new McpToolError("Réglages audio invalides.");
-      await persistProject(requireValid(setProjectAudio(project, audio)), userId, project);
+      let next: StudioProject;
+      let key = wanted;
+      if (isNew) {
+        const added = addAudioTrack(project, audio);
+        if (!added.key) throw new McpToolError(`${MAX_AUDIO_TRACKS} pistes audio au maximum.`);
+        next = added.project;
+        key = added.key;
+      } else {
+        next = setAudioTrack(project, wanted, audio);
+      }
+      await persistProject(requireValid(next), userId, project);
       const { words, ...summary } = audio;
-      return JSON.stringify({ ok: true, audio: { ...summary, word_count: words?.length ?? 0 }, studio_url: studioUrl(projectId) });
+      return JSON.stringify({ ok: true, track: key, audio: { ...summary, word_count: words?.length ?? 0 }, studio_url: studioUrl(projectId) });
     },
   },
   {
