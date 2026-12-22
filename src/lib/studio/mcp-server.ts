@@ -335,7 +335,7 @@ async function storeAsset(input: McpInput, make: (userId: string, projectId: str
   // Recharge le projet (l'import peut durer) puis ajoute l'asset avec le verrou de version.
   const fresh = (await loadProjectRow(projectId, userId)) ?? project;
   await persistProject(requireValid(addMediaAsset(fresh, asset)), userId, fresh);
-  return JSON.stringify({ ok: true, ...assetSummary(asset), studio_url: studioUrl(projectId), hint: "Placez-le avec add_media_element (images/vidéos) ou set_audio (musique)." });
+  return JSON.stringify({ ok: true, ...assetSummary(asset), studio_url: studioUrl(projectId), hint: "Placez-le avec add_media_element (images/vidéos) ou set_audio (audio : musique avec track « main », voix off ou ambiance avec track « new »)." });
 }
 
 const TRANSITION_PROPERTIES = {
@@ -1346,10 +1346,12 @@ export const MCP_PROJECT_TOOLS = [
         track: { type: "string", description: "« main » (musique, défaut), « new » (nouvelle piste) ou identifiant d'une piste existante." },
         asset_id: { type: ["string", "null"] },
         volume: { type: "number" },
-        start: { type: "number", description: "Début de la musique dans la vidéo (s)." },
+        start: { type: "number", description: "Début de la piste dans la vidéo (s)." },
         trim_start: { type: "number", description: "Instant de départ dans le fichier audio (s)." },
-        fade_in: { type: "number" },
-        fade_out: { type: "number" },
+        fade_in: { type: "number", description: "Fondu d'entrée (s, 0 à 10)." },
+        fade_out: { type: "number", description: "Fondu de sortie (s, 0 à 10)." },
+        length: { type: ["number", "null"], description: "Durée jouée (s) depuis trim_start ; null = jusqu'à la fin du fichier ou de la vidéo." },
+        muted: { type: "boolean", description: "true coupe la piste (ni lue ni mixée à l'export), false la rétablit." },
         words: {
           type: "array",
           description:
@@ -1384,8 +1386,12 @@ export const MCP_PROJECT_TOOLS = [
         ...(input.fade_in !== undefined ? { fadeIn: input.fade_in } : {}),
         ...(input.fade_out !== undefined ? { fadeOut: input.fade_out } : {}),
         ...(input.words !== undefined ? { words: input.words } : {}),
+        ...(typeof input.length === "number" ? { length: input.length } : {}),
+        ...(input.muted === true ? { muted: true } : {}),
       });
       if (!audio) throw new McpToolError("Réglages audio invalides.");
+      if (input.length === null) delete audio.length;
+      if (input.muted === false) delete audio.muted;
       let next: StudioProject;
       let key = wanted;
       if (isNew) {
